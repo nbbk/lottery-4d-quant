@@ -2,7 +2,11 @@ from app.main import app
 
 
 def test_no_future_prediction_or_betting_routes_exist() -> None:
-    paths = {route.path.lower() for route in app.routes}
+    paths = {
+        str(path).lower()
+        for route in app.routes
+        if (path := getattr(route, "path", None)) is not None
+    }
     forbidden_fragments = ("predict", "prediction", "future", "bet", "wager", "odds")
     assert not any(
         fragment in path for path in paths for fragment in forbidden_fragments
