@@ -1,0 +1,140 @@
+from datetime import date, datetime
+from typing import Any
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.core.enums import DEFAULT_K_VALUES, CollectorMode, Game, ModelName
+
+
+class ORMModel(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+class DrawOut(ORMModel):
+    id: UUID
+    game: str
+    issue: str
+    draw_date: date
+    full_result: str
+    p1: int
+    p2: int
+    p3: int
+    p4: int
+    rule_version: str
+    verified: bool
+    created_at: datetime
+
+
+class DrawList(BaseModel):
+    items: list[DrawOut]
+    total: int
+    page: int
+    page_size: int
+
+
+class CollectorRunOut(ORMModel):
+    id: UUID
+    game: str
+    mode: str
+    status: str
+    requested_pages: int
+    pages_fetched: int
+    rows_received: int
+    rows_inserted: int
+    rows_updated: int
+    started_at: datetime | None
+    finished_at: datetime | None
+    error_message: str | None
+    created_at: datetime
+
+
+class CollectRequest(BaseModel):
+    game: Game
+    max_pages: int = Field(default=3, ge=1, le=1000)
+    mode: CollectorMode | None = None
+
+
+class BacktestCreate(BaseModel):
+    game: Game
+    model_name: ModelName = ModelName.BAYESIAN_POSITION
+    parameters: dict[str, Any] = Field(default_factory=dict)
+    min_train_size: int = Field(default=500, ge=30, le=10000)
+    k_values: list[int] = Field(default_factory=lambda: list(DEFAULT_K_VALUES))
+    max_targets: int | None = Field(default=None, ge=10, le=20000)
+
+    @field_validator("k_values")
+    @classmethod
+    def validate_k_values(cls, values: list[int]) -> list[int]:
+        normalized = sorted(set(values))
+        if not normalized or any(value < 1 or value > 10000 for value in normalized):
+            raise ValueError("k_values must contain integers between 1 and 10000")
+        return normalized
+
+
+class BacktestJobOut(ORMModel):
+    id: UUID
+    game: str
+    model_name: str
+    parameters: dict[str, Any]
+    min_train_size: int
+    k_values: list[int]
+    max_targets: int | None
+    status: str
+    progress_current: int
+    progress_total: int
+    summary: dict[str, Any] | None
+    error_message: str | None
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
+class ReplayRequest(BaseModel):
+    game: Game
+    target_issue: str = Field(min_length=1, max_length=32)
+    model_name: ModelName = ModelName.BAYESIAN_POSITION
+    parameters: dict[str, Any] = Field(default_factory=dict)
+    min_train_size: int = Field(default=100, ge=30, le=10000)
+    k_values: list[int] = Field(default_factory=lambda: list(DEFAULT_K_VALUES))
+
+    @field_validator("k_values")
+    @classmethod
+    def validate_k_values(cls, values: list[int]) -> list[int]:
+        normalized = sorted(set(values))
+        if not normalized or any(value < 1 or value > 10000 for value in normalized):
+            raise ValueError("k_values must contain integers between 1 and 10000")
+        return normalized
+
+
+class RankingOut(BaseModel):
+    candidate: str
+    rank: int
+    probability: float
+
+
+class ReplayMarketOut(BaseModel):
+    market: str
+    mask: str
+    candidate_space: int
+    actual_candidate: str
+    actual_rank: int
+    baseline_by_k: dict[str, float]
+    hit_by_k: dict[str, bool]
+    selected_mass_by_k: dict[str, float]
+    ranking: list[RankingOut]
+
+
+class ReplayOut(BaseModel):
+    run_id: UUID
+    game: str
+    target_issue: str
+    target_date: date
+    actual_four: str
+    model_name: str
+    train_start_issue: str
+    train_end_issue: str
+    train_size: int
+    generated_at: datetime
+    markets: list[ReplayMarketOut]
+    warning: str

@@ -1,0 +1,242 @@
+from __future__ import annotations
+
+import logging
+import uuid
+from collections.abc import Sequence
+from datetime import date, datetime, timezone
+from typing import Any
+
+import numpy as np
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.core.enums import DEFAULT_K_VALUES, Game, ModelName, RunStatus
+from app.models import BacktestJob, BacktestResult, Draw
+from app.quant.markets import actual_candidate, actual_rank, market_views, top_ranked
+from app.quant.metrics import MetricAccumulator
+from app.quant.models import build_distribution
+from app.quant.types import DrawVector
+
+logger = logging.getLogger(__name__)
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _normalize_k_values(values: Sequence[int]) -> list[int]:
+    normalized = sorted({int(value) for value in values if int(value) > 0})
+    if not normalized:
+        raise ValueError("k_values must contain positive integers")
+    if normalized[-1] > 10_000:
+        raise ValueError("k_values cannot exceed the EXACT4 candidate space")
+    return normalized
+
+
+def create_backtest_job(
+    session: Session,
+    *,
+    game: Game,
+    model_name: str,
+    parameters: dict[str, Any] | None,
+    min_train_size: int,
+    max_targets: int | None,
+    k_values: Sequence[int] = DEFAULT_K_VALUES,
+) -> BacktestJob:
+    name = ModelName(model_name)
+    normalized_k = _normalize_k_values(k_values)
+    if min_train_size < 30:
+        raise ValueError("min_train_size must be at least 30")
+    if max_targets is not None and not 10 <= max_targets <= settings.backtest_hard_max_targets:
+        raise ValueError(
+            f"max_targets must be between 10 and {settings.backtest_hard_max_targets}"
+        )
+    if name != ModelName.UNIFORM:
+        dummy = [DrawVector("dummy", date(2020, 1, 1), (0, 0, 0, 0))]
+        build_distribution(name, dummy, parameters)
+
+    job = BacktestJob(
+        game=game.value,
+        model_name=name.value,
+        parameters=parameters or {},
+        min_train_size=min_train_size,
+        k_values=normalized_k,
+        max_targets=max_targets,
+        status=RunStatus.QUEUED.value,
+    )
+    session.add(job)
+    session.commit()
+    session.refresh(job)
+    return job
+
+
+def list_backtest_jobs(session: Session, limit: int = 50) -> list[BacktestJob]:
+    return list(
+        session.scalars(
+            select(BacktestJob).order_by(BacktestJob.created_at.desc()).limit(limit)
+        )
+    )
+
+
+def claim_next_backtest_job(session: Session) -> uuid.UUID | None:
+    job = session.scalar(
+        select(BacktestJob)
+        .where(BacktestJob.status == RunStatus.QUEUED.value)
+        .order_by(BacktestJob.created_at.asc())
+        .with_for_update(skip_locked=True)
+        .limit(1)
+    )
+    if job is None:
+        session.rollback()
+        return None
+    job.status = RunStatus.RUNNING.value
+    job.started_at = utcnow()
+    session.commit()
+    return job.id
+
+
+def process_backtest_job(session: Session, job_id: uuid.UUID) -> BacktestJob:
+    job = session.get(BacktestJob, job_id)
+    if job is None:
+        raise ValueError("Backtest job not found")
+    if job.status == RunStatus.SUCCEEDED.value:
+        return job
+
+    job.status = RunStatus.RUNNING.value
+    job.started_at = job.started_at or utcnow()
+    job.finished_at = None
+    job.error_message = None
+    job.summary = None
+    job.progress_current = 0
+    session.execute(delete(BacktestResult).where(BacktestResult.job_id == job.id))
+    session.commit()
+
+    try:
+        game = Game(job.game)
+        draws = list(
+            session.scalars(
+                select(Draw)
+                .where(Draw.game == game.value)
+                .order_by(Draw.draw_date.asc(), Draw.issue.asc(), Draw.id.asc())
+            )
+        )
+        if len(draws) <= job.min_train_size:
+            raise ValueError(
+                f"需要超过 {job.min_train_size} 期数据，当前只有 {len(draws)} 期"
+            )
+        target_indices = list(range(job.min_train_size, len(draws)))
+        if job.max_targets is not None:
+            target_indices = target_indices[-job.max_targets :]
+        job.progress_total = len(target_indices)
+        session.commit()
+
+        vectors = [
+            DrawVector(issue=row.issue, draw_date=row.draw_date, digits=row.digits)
+            for row in draws
+        ]
+        k_values = _normalize_k_values(job.k_values)
+        max_k = max(k_values)
+        accumulators: dict[tuple[str, str, int], MetricAccumulator] = {}
+        pending: list[BacktestResult] = []
+
+        for completed, target_index in enumerate(target_indices, start=1):
+            target = draws[target_index]
+            distribution = build_distribution(
+                job.model_name, vectors[:target_index], job.parameters
+            )
+            for view in market_views(distribution, target.digits):
+                ranking = top_ranked(view.values, view.labels, max_k)
+                cumulative = np.cumsum([item.probability for item in ranking])
+                rank = actual_rank(view.values, view.actual_index)
+                actual = actual_candidate(view.mask, target.digits)
+                for k in k_values:
+                    effective_k = min(k, view.candidate_space)
+                    baseline = effective_k / view.candidate_space
+                    selected_mass = float(cumulative[effective_k - 1])
+                    hit = rank <= effective_k
+                    key = (view.market, view.mask.value, k)
+                    accumulator = accumulators.setdefault(
+                        key, MetricAccumulator(baseline_probability=baseline)
+                    )
+                    accumulator.add(
+                        hit=hit, actual_rank=rank, selected_mass=selected_mass
+                    )
+                    pending.append(
+                        BacktestResult(
+                            job_id=job.id,
+                            target_issue=target.issue,
+                            target_date=target.draw_date,
+                            market=view.market,
+                            mask=view.mask.value,
+                            k=k,
+                            hit=hit,
+                            actual_candidate=actual,
+                            actual_rank=rank,
+                            baseline_probability=baseline,
+                            selected_probability_mass=selected_mass,
+                        )
+                    )
+
+            if completed % settings.backtest_commit_every == 0:
+                session.add_all(pending)
+                pending.clear()
+                job.progress_current = completed
+                session.commit()
+
+        if pending:
+            session.add_all(pending)
+        job.progress_current = len(target_indices)
+
+        metric_rows: list[dict[str, Any]] = []
+        for (market, mask, k), accumulator in sorted(
+            accumulators.items(), key=lambda item: (item[0][1], item[0][2])
+        ):
+            row = accumulator.summary()
+            row.update({"market": market, "mask": mask, "k": k})
+            metric_rows.append(row)
+
+        bonferroni_alpha = 0.05 / max(1, len(metric_rows))
+        confirmed = 0
+        for row in metric_rows:
+            row["bonferroni_alpha"] = bonferroni_alpha
+            row["significant_after_bonferroni"] = bool(
+                row["absolute_lift"] > 0
+                and row["p_value_one_sided"] < bonferroni_alpha
+            )
+            confirmed += int(row["significant_after_bonferroni"])
+
+        conclusion = (
+            f"发现 {confirmed} 个通过 Bonferroni 校正的候选信号；"
+            "仍需独立封闭样本复验，不能据此推断未来可盈利。"
+            if confirmed
+            else "未发现经多重检验校正后显著优于同覆盖量随机基准的信号。"
+        )
+        job.summary = {
+            "evaluated_targets": len(target_indices),
+            "metric_count": len(metric_rows),
+            "confirmed_signal_count": confirmed,
+            "bonferroni_alpha": bonferroni_alpha,
+            "metrics": metric_rows,
+            "conclusion": conclusion,
+            "warning": (
+                "所有目标期均只使用此前数据；统计显著不等于存在稳定因果规律，"
+                "也不构成任何投注建议。"
+            ),
+        }
+        job.status = RunStatus.SUCCEEDED.value
+        job.finished_at = utcnow()
+        session.commit()
+        session.refresh(job)
+        return job
+    except Exception as exc:
+        session.rollback()
+        failed = session.get(BacktestJob, job_id)
+        if failed is None:
+            raise
+        failed.status = RunStatus.FAILED.value
+        failed.error_message = str(exc)[:4000]
+        failed.finished_at = utcnow()
+        session.commit()
+        logger.exception("backtest job %s failed", job_id)
+        return failed

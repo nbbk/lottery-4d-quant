@@ -1,0 +1,83 @@
+<script setup lang="ts">
+import { Search } from '@element-plus/icons-vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import { api, type ReplayResult } from '@/services/api'
+import { maskName, modelName, percent } from '@/utils/format'
+
+const form = reactive({ game: 'p5', target_issue: '', model_name: 'bayesian_position', min_train_size: 100, alpha: 1, window: 0, half_life: 120, pair_alpha: 2, pair_weight: 0.2 })
+const issues = ref<Array<{ issue: string; draw_date: string }>>([])
+const running = ref(false)
+const result = ref<ReplayResult | null>(null)
+const activeMask = ref('HT')
+const kValues = [1, 3, 6, 9, 18, 36, 72]
+const activeMarket = computed(() => result.value?.markets.find((market) => market.mask === activeMask.value) ?? null)
+const parameters = computed(() => {
+  if (form.model_name === 'uniform') return {}
+  if (form.model_name === 'bayesian_position') return { alpha: form.alpha, window: form.window }
+  if (form.model_name === 'decay_position') return { alpha: form.alpha, window: form.window, half_life: form.half_life }
+  return { alpha: form.alpha, window: form.window, half_life: form.half_life, pair_alpha: form.pair_alpha, pair_weight: form.pair_weight }
+})
+async function loadIssues() {
+  issues.value = (await api.get('/draws/issues', { params: { game: form.game, limit: 2000 } })).data
+  form.target_issue = issues.value.find((_, index) => index >= 10)?.issue ?? issues.value[0]?.issue ?? ''
+  result.value = null
+}
+async function run() {
+  if (!form.target_issue) return ElMessage.warning('请先同步数据并选择历史期号')
+  running.value = true
+  try {
+    result.value = (await api.post<ReplayResult>('/research/replay', { ...form, parameters: parameters.value, k_values: kValues })).data
+    activeMask.value = 'HT'
+  } catch (error: any) { ElMessage.error(error?.response?.data?.detail ?? '历史回放失败') }
+  finally { running.value = false }
+}
+watch(() => form.game, loadIssues)
+onMounted(loadIssues)
+</script>
+
+<template>
+  <div class="stack-xl">
+    <section class="surface-panel">
+      <div class="section-heading"><div><h2>选择已经开奖的历史期次</h2><p>系统在目标期前截断数据，生成榜单后再与已知结果比较</p></div></div>
+      <el-form label-position="top" class="replay-form">
+        <el-form-item label="彩种"><el-select v-model="form.game"><el-option label="排列5" value="p5" /><el-option label="7星彩" value="qxc" /></el-select></el-form-item>
+        <el-form-item label="目标历史期号"><el-select v-model="form.target_issue" filterable><el-option v-for="item in issues" :key="item.issue" :label="`${item.issue} · ${item.draw_date}`" :value="item.issue" /></el-select></el-form-item>
+        <el-form-item label="模型"><el-select v-model="form.model_name"><el-option label="均匀随机基准" value="uniform" /><el-option label="位置贝叶斯" value="bayesian_position" /><el-option label="指数衰减位置" value="decay_position" /><el-option label="两位联合贝叶斯" value="pairwise_bayesian" /></el-select></el-form-item>
+        <el-form-item label="最小训练期数"><el-input-number v-model="form.min_train_size" :min="30" :step="50" controls-position="right" /></el-form-item>
+        <el-form-item v-if="form.model_name !== 'uniform'" label="平滑 α"><el-input-number v-model="form.alpha" :min="0.01" :step="0.25" /></el-form-item>
+        <el-form-item v-if="form.model_name !== 'uniform'" label="训练窗口"><el-input-number v-model="form.window" :min="0" :step="30" /></el-form-item>
+        <el-form-item v-if="['decay_position','pairwise_bayesian'].includes(form.model_name)" label="半衰期"><el-input-number v-model="form.half_life" :min="1" :step="30" /></el-form-item>
+        <el-form-item class="form-action"><el-button type="primary" :loading="running" :icon="Search" @click="run">运行历史回放</el-button></el-form-item>
+      </el-form>
+    </section>
+
+    <template v-if="result">
+      <section class="replay-hero">
+        <div><span>目标期 {{ result.target_issue }} · {{ result.target_date }}</span><h2>{{ result.actual_four }}</h2><p>该期实际前四位</p></div>
+        <div class="replay-meta"><div><span>模型</span><strong>{{ modelName(result.model_name) }}</strong></div><div><span>训练范围</span><strong>{{ result.train_start_issue }} → {{ result.train_end_issue }}</strong></div><div><span>训练样本</span><strong>{{ result.train_size }} 期</strong></div></div>
+      </section>
+      <el-alert :title="result.warning" type="warning" show-icon :closable="false" />
+      <section class="surface-panel">
+        <el-tabs v-model="activeMask">
+          <el-tab-pane v-for="market in result.markets" :key="market.mask" :name="market.mask" :label="market.mask" />
+        </el-tabs>
+        <template v-if="activeMarket">
+          <div class="market-header"><div><h2>{{ maskName(activeMarket.mask) }}</h2><p>候选空间 {{ activeMarket.candidate_space }} 组</p></div><div class="actual-rank"><span>真实组合</span><strong>{{ activeMarket.actual_candidate }}</strong><small>模型排名 #{{ activeMarket.actual_rank }}</small></div></div>
+          <div class="k-grid">
+            <div v-for="k in kValues" :key="k" :class="['k-card', activeMarket.hit_by_k[String(k)] ? 'hit' : 'miss']">
+              <span>Top {{ k }}</span><strong>{{ activeMarket.hit_by_k[String(k)] ? '覆盖' : '未覆盖' }}</strong><small>随机基准 {{ percent(activeMarket.baseline_by_k[String(k)], 2) }}</small><small>模型概率质量 {{ percent(activeMarket.selected_mass_by_k[String(k)], 2) }}</small>
+            </div>
+          </div>
+          <el-table :data="activeMarket.ranking" stripe max-height="560">
+            <el-table-column prop="rank" label="排名" width="90" />
+            <el-table-column label="候选组合" min-width="160"><template #default="s"><span class="number-code">{{ s.row.candidate }}</span></template></el-table-column>
+            <el-table-column label="模型概率" min-width="180"><template #default="s">{{ percent(s.row.probability, 5) }}</template></el-table-column>
+            <el-table-column label="相对均匀基准" min-width="180"><template #default="s">{{ (s.row.probability * activeMarket.candidate_space).toFixed(4) }}×</template></el-table-column>
+          </el-table>
+        </template>
+      </section>
+    </template>
+    <section v-else class="empty-research"><el-icon><Clock /></el-icon><h3>尚未运行历史回放</h3><p>这里只允许选择已经存在于数据库中的开奖期号，不提供未来期榜单。</p></section>
+  </div>
+</template>

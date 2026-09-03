@@ -1,0 +1,60 @@
+<script setup lang="ts">
+import { Key } from '@element-plus/icons-vue'
+import { computed, ref } from 'vue'
+import { useRoute } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { getAdminKey, saveAdminKey } from '@/services/api'
+
+const route = useRoute()
+const keyDialog = ref(false)
+const adminKey = ref(getAdminKey())
+const pageTitle = computed(() => String(route.meta.title ?? '研究平台'))
+const navItems = [
+  { path: '/', label: '研究总览', icon: 'DataAnalysis' },
+  { path: '/data', label: '数据中心', icon: 'Coin' },
+  { path: '/backtests', label: '滚动回测', icon: 'TrendCharts' },
+  { path: '/replay', label: '历史回放', icon: 'Clock' },
+  { path: '/methodology', label: '方法与审计', icon: 'DocumentChecked' },
+]
+function storeKey() {
+  saveAdminKey(adminKey.value)
+  keyDialog.value = false
+  ElMessage.success(adminKey.value ? 'API密钥已保存在本机浏览器' : '已清除API密钥')
+}
+</script>
+
+<template>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">4D</div>
+        <div><strong>四位量化研究</strong><span>Lottery Research Lab</span></div>
+      </div>
+      <nav class="nav-list">
+        <RouterLink v-for="item in navItems" :key="item.path" :to="item.path" class="nav-item">
+          <el-icon><component :is="item.icon" /></el-icon><span>{{ item.label }}</span>
+        </RouterLink>
+      </nav>
+      <div class="sidebar-note">
+        <el-icon><Warning /></el-icon>
+        <p>只做官方历史数据、随机性检验与样本外回测。</p>
+      </div>
+    </aside>
+    <div class="main-column">
+      <header class="topbar">
+        <div><h1>{{ pageTitle }}</h1><p>排列5 · 7星彩 · 前四位</p></div>
+        <div class="topbar-actions">
+          <span class="system-state"><i></i>研究模式</span>
+          <el-button :icon="Key" @click="keyDialog = true">API密钥</el-button>
+        </div>
+      </header>
+      <main class="page-content"><RouterView /></main>
+    </div>
+  </div>
+
+  <el-dialog v-model="keyDialog" title="配置写操作API密钥" width="480px">
+    <p class="dialog-help">仅保存在当前浏览器 localStorage，用于数据同步、回测和历史回放请求。</p>
+    <el-input v-model="adminKey" type="password" show-password placeholder="填写与后端 ADMIN_API_KEY 一致的密钥" />
+    <template #footer><el-button @click="keyDialog = false">取消</el-button><el-button type="primary" @click="storeKey">保存</el-button></template>
+  </el-dialog>
+</template>
