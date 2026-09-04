@@ -1,37 +1,31 @@
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
+. (Join-Path $PSScriptRoot 'windows-common.ps1')
 
 $ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Set-Location $ProjectRoot
 
 try {
-    $docker = Get-Command docker.exe -ErrorAction SilentlyContinue
-    if (-not $docker) {
-        $docker = Get-Command docker -ErrorAction SilentlyContinue
+    $dockerPath = Find-DockerCli
+    if (-not $dockerPath) {
+        throw 'Docker CLI was not found.'
     }
-    if (-not $docker) {
-        $candidate = Join-Path $env:ProgramFiles 'Docker\Docker\resources\bin\docker.exe'
-        if (Test-Path -LiteralPath $candidate) {
-            $dockerPath = $candidate
-        }
-        else {
-            throw 'Docker CLI was not found.'
-        }
-    }
-    else {
-        $dockerPath = $docker.Source
-    }
-
-    & $dockerPath info *> $null
-    if ($LASTEXITCODE -ne 0) {
+    if (-not (Test-DockerDaemon -DockerExe $dockerPath)) {
         throw 'Docker is not running.'
     }
 
-    & $dockerPath compose ps
+    $statusResult = Invoke-NativeCommand -FilePath $dockerPath -ArgumentList @('compose', 'ps')
+    if ($statusResult.ExitCode -ne 0) {
+        throw 'Unable to read Docker Compose status.'
+    }
+
     Write-Host ''
     Write-Host '[4D] Live logs. Press Ctrl+C to exit.' -ForegroundColor Cyan
-    & $dockerPath compose logs -f --tail=200
-    exit $LASTEXITCODE
+    $logsResult = Invoke-NativeCommand -FilePath $dockerPath -ArgumentList @('compose', 'logs', '-f', '--tail=200')
+    if ($logsResult.ExitCode -ne 0 -and $logsResult.ExitCode -ne 130) {
+        throw ("docker compose logs failed with exit code {0}." -f $logsResult.ExitCode)
+    }
+    exit 0
 }
 catch {
     Write-Host ("ERROR: {0}" -f $_.Exception.Message) -ForegroundColor Red

@@ -1,37 +1,25 @@
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
+. (Join-Path $PSScriptRoot 'windows-common.ps1')
 
 $ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Set-Location $ProjectRoot
 
 try {
-    $docker = Get-Command docker.exe -ErrorAction SilentlyContinue
-    if (-not $docker) {
-        $docker = Get-Command docker -ErrorAction SilentlyContinue
-    }
-    if (-not $docker) {
-        $candidate = Join-Path $env:ProgramFiles 'Docker\Docker\resources\bin\docker.exe'
-        if (Test-Path -LiteralPath $candidate) {
-            $dockerPath = $candidate
-        }
-        else {
-            throw 'Docker CLI was not found.'
-        }
-    }
-    else {
-        $dockerPath = $docker.Source
+    $dockerPath = Find-DockerCli
+    if (-not $dockerPath) {
+        throw 'Docker CLI was not found.'
     }
 
-    & $dockerPath info *> $null
-    if ($LASTEXITCODE -ne 0) {
+    if (-not (Test-DockerDaemon -DockerExe $dockerPath)) {
         Write-Host 'Docker is not running. The application is already stopped.' -ForegroundColor Yellow
         exit 0
     }
 
     Write-Host '[4D] Stopping services while preserving PostgreSQL data...' -ForegroundColor Cyan
-    & $dockerPath compose down
-    if ($LASTEXITCODE -ne 0) {
-        throw ("docker compose down failed with exit code {0}." -f $LASTEXITCODE)
+    $result = Invoke-NativeCommand -FilePath $dockerPath -ArgumentList @('compose', 'down')
+    if ($result.ExitCode -ne 0) {
+        throw ("docker compose down failed with exit code {0}." -f $result.ExitCode)
     }
 
     Write-Host 'Stopped. PostgreSQL data was preserved.' -ForegroundColor Green
