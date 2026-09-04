@@ -85,10 +85,12 @@ jobs:
           $required = @(
             'START.bat',
             'UPDATE_AND_START.bat',
+            'REPAIR_DOCKER.bat',
             'STOP.bat',
             'LOGS.bat',
             'scripts\windows-common.ps1',
             'scripts\start-windows.ps1',
+            'scripts\repair-docker-windows.ps1',
             'scripts\stop-windows.ps1',
             'scripts\logs-windows.ps1'
           )
