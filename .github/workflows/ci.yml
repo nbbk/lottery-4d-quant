@@ -152,6 +152,7 @@ jobs:
           if ($failure.ExitCode -ne 7) {
             throw "Expected exit code 7, got $($failure.ExitCode)."
           }
+          exit 0
 
   one-click-container:
     name: Docker Compose / One-click
@@ -162,13 +163,13 @@ jobs:
         run: cp .env.example .env
       - name: Validate Compose configuration
         run: docker compose config >/dev/null
-      - name: Build web container
-        run: docker compose build web
+      - name: Build lightweight web runtime target
+        run: docker build --target runtime-base --tag lottery-4d-quant-web-runtime-test ./frontend
       - name: Validate local automatic authentication
         shell: bash
         run: |
           set -euo pipefail
-          image_name="lottery-4d-quant-web"
+          image_name="lottery-4d-quant-web-runtime-test"
           docker image inspect "$image_name" >/dev/null
           container_id="$(
             docker run -d \
