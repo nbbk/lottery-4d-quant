@@ -85,6 +85,7 @@ jobs:
           $required = @(
             'START.bat',
             'UPDATE_AND_START.bat',
+            'FIX_DOCKER_AND_START.bat',
             'REPAIR_DOCKER.bat',
             'STOP.bat',
             'LOGS.bat',
