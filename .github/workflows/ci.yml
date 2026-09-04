@@ -73,3 +73,32 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Type-check and build
         run: npm run build
+
+  one-click-container:
+    name: Docker Compose / One-click
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare non-secret test configuration
+        run: cp .env.example .env
+      - name: Validate Compose configuration
+        run: docker compose config >/dev/null
+      - name: Build web container
+        run: docker compose build web
+      - name: Validate local automatic authentication
+        shell: bash
+        run: |
+          set -euo pipefail
+          image_id="$(docker compose images -q web)"
+          container_id="$(
+            docker run -d \
+              --add-host api:127.0.0.1 \
+              -e LOCAL_AUTO_AUTH=true \
+              -e WEB_BIND_ADDRESS=127.0.0.1 \
+              -e ADMIN_API_KEY=test_admin_key_abcdefghijklmnopqrstuvwxyz012345 \
+              "$image_id"
+          )"
+          trap 'docker rm -f "$container_id" >/dev/null 2>&1 || true' EXIT
+          sleep 2
+          docker exec "$container_id" nginx -t
+          docker exec "$container_id" grep -F 'proxy_set_header X-Admin-Key' /etc/nginx/snippets/local-admin-auth.conf

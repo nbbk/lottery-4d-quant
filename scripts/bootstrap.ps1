@@ -30,8 +30,10 @@ POSTGRES_USER=lottery
 POSTGRES_PASSWORD=$postgresPassword
 DATABASE_URL=postgresql+psycopg://lottery:${postgresPassword}@db:5432/lottery_quant
 ADMIN_API_KEY=$adminApiKey
-ALLOWED_ORIGINS=http://localhost:5173,http://localhost:8080
+ALLOWED_ORIGINS=http://localhost:5173,http://localhost:8080,http://127.0.0.1:8080
+WEB_BIND_ADDRESS=127.0.0.1
 WEB_PORT=8080
+LOCAL_AUTO_AUTH=true
 VITE_API_BASE_URL=/api/v1
 LOG_LEVEL=INFO
 COLLECTOR_PAGE_SIZE=100
@@ -54,4 +56,4 @@ BACKTEST_HARD_MAX_TARGETS=20000
 )
 
 Write-Host '.env created with random PostgreSQL and admin API secrets.'
-Write-Host 'Keep this file private. Run: docker compose up -d --build'
+Write-Host 'Local one-click mode is enabled on 127.0.0.1 only.'

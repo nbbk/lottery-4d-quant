@@ -77,9 +77,14 @@ services:
       context: ./frontend
       args:
         VITE_API_BASE_URL: ${VITE_API_BASE_URL:-/api/v1}
+        VITE_LOCAL_AUTO_AUTH: ${LOCAL_AUTO_AUTH:-true}
     restart: unless-stopped
+    environment:
+      ADMIN_API_KEY: ${ADMIN_API_KEY:-}
+      LOCAL_AUTO_AUTH: ${LOCAL_AUTO_AUTH:-true}
+      WEB_BIND_ADDRESS: ${WEB_BIND_ADDRESS:-127.0.0.1}
     ports:
-      - "${WEB_PORT:-8080}:80"
+      - "${WEB_BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-8080}:80"
     depends_on:
       api:
         condition: service_healthy

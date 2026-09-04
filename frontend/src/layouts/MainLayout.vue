@@ -9,6 +9,7 @@ const route = useRoute()
 const keyDialog = ref(false)
 const adminKey = ref(getAdminKey())
 const pageTitle = computed(() => String(route.meta.title ?? '研究平台'))
+const localAutoAuth = (import.meta.env.VITE_LOCAL_AUTO_AUTH ?? 'false').toLowerCase() === 'true'
 const navItems = [
   { path: '/', label: '研究总览', icon: 'DataAnalysis' },
   { path: '/data', label: '数据中心', icon: 'Coin' },
@@ -45,14 +46,15 @@ function storeKey() {
         <div><h1>{{ pageTitle }}</h1><p>排列5 · 7星彩 · 前四位</p></div>
         <div class="topbar-actions">
           <span class="system-state"><i></i>研究模式</span>
-          <el-button :icon="Key" @click="keyDialog = true">API密钥</el-button>
+          <span v-if="localAutoAuth" class="system-state"><i></i>本机自动授权</span>
+          <el-button v-else :icon="Key" @click="keyDialog = true">API密钥</el-button>
         </div>
       </header>
       <main class="page-content"><RouterView /></main>
     </div>
   </div>
 
-  <el-dialog v-model="keyDialog" title="配置写操作API密钥" width="480px">
+  <el-dialog v-if="!localAutoAuth" v-model="keyDialog" title="配置写操作API密钥" width="480px">
     <p class="dialog-help">仅保存在当前浏览器 localStorage，用于数据同步、回测和历史回放请求。</p>
     <el-input v-model="adminKey" type="password" show-password placeholder="填写与后端 ADMIN_API_KEY 一致的密钥" />
     <template #footer><el-button @click="keyDialog = false">取消</el-button><el-button type="primary" @click="storeKey">保存</el-button></template>
