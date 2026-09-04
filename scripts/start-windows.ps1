@@ -15,23 +15,229 @@ function Write-Step {
     Write-Host ("[4D] {0}" -f $Message) -ForegroundColor Cyan
 }
 
-function Start-DockerDesktop {
+function Get-DockerDesktopExecutable {
     $candidates = @()
-    if ($env:ProgramFiles) {
-        $candidates += Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'
-    }
+
+    # Current Docker Desktop per-user installations use this location.
     if ($env:LOCALAPPDATA) {
+        $candidates += Join-Path $env:LOCALAPPDATA 'Programs\DockerDesktop\Docker Desktop.exe'
+        $candidates += Join-Path $env:LOCALAPPDATA 'Programs\Docker\Docker Desktop.exe'
         $candidates += Join-Path $env:LOCALAPPDATA 'Docker\Docker Desktop.exe'
     }
 
-    foreach ($candidate in $candidates) {
-        if (Test-Path -LiteralPath $candidate) {
-            Write-Step 'Docker Desktop is installed but not running. Starting it now...'
-            Start-Process -FilePath $candidate | Out-Null
-            return $true
+    # Traditional all-users installation locations.
+    if ($env:ProgramFiles) {
+        $candidates += Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'
+    }
+    if ($env:ProgramW6432) {
+        $candidates += Join-Path $env:ProgramW6432 'Docker\Docker\Docker Desktop.exe'
+    }
+    if (${env:ProgramFiles(x86)}) {
+        $candidates += Join-Path ${env:ProgramFiles(x86)} 'Docker\Docker\Docker Desktop.exe'
+    }
+
+    # App Paths can resolve custom and future install directories.
+    $appPathKeys = @(
+        'HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths\Docker Desktop.exe',
+        'HKLM:\Software\Microsoft\Windows\CurrentVersion\App Paths\Docker Desktop.exe',
+        'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\Docker Desktop.exe'
+    )
+    foreach ($keyPath in $appPathKeys) {
+        try {
+            $key = Get-Item -LiteralPath $keyPath -ErrorAction SilentlyContinue
+            if ($key) {
+                $registeredPath = [string]$key.GetValue('')
+                if ($registeredPath) {
+                    $candidates += $registeredPath.Trim('"')
+                }
+            }
+        }
+        catch {
+            # Registry discovery is best-effort; direct paths and Start Apps
+            # discovery are still available.
         }
     }
+
+    # The uninstall registry records InstallLocation for both per-user and
+    # all-users installations, including custom directories.
+    $uninstallRoots = @(
+        'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+        'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+        'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    )
+    foreach ($root in $uninstallRoots) {
+        try {
+            $entries = Get-ItemProperty -Path $root -ErrorAction SilentlyContinue |
+                Where-Object { $_.DisplayName -like 'Docker Desktop*' }
+            foreach ($entry in $entries) {
+                if ($entry.InstallLocation) {
+                    $candidates += Join-Path ([string]$entry.InstallLocation) 'Docker Desktop.exe'
+                }
+                if ($entry.DisplayIcon) {
+                    $displayIcon = ([string]$entry.DisplayIcon -replace ',\d+$', '').Trim('"')
+                    if ($displayIcon) {
+                        $candidates += $displayIcon
+                    }
+                }
+            }
+        }
+        catch {
+            # Continue with the remaining discovery methods.
+        }
+    }
+
+    foreach ($candidate in ($candidates | Select-Object -Unique)) {
+        if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+            return (Resolve-Path -LiteralPath $candidate).Path
+        }
+    }
+
+    return $null
+}
+
+function Start-DockerDesktop {
+    param([Parameter(Mandatory = $true)][string]$DockerExe)
+
+    # The privileged service is present only for some installation modes.
+    # Starting it is harmless when available and can shorten engine startup.
+    try {
+        $service = Get-Service -Name 'com.docker.service' -ErrorAction SilentlyContinue
+        if ($service -and $service.Status -ne 'Running') {
+            Start-Service -Name 'com.docker.service' -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 2
+            if (Test-DockerDaemon -DockerExe $DockerExe) {
+                return $true
+            }
+        }
+    }
+    catch {
+        # Per-user installations intentionally do not require this service.
+    }
+
+    $desktopExe = Get-DockerDesktopExecutable
+    if ($desktopExe) {
+        Write-Step ("Starting Docker Desktop: {0}" -f $desktopExe)
+        Start-Process -FilePath $desktopExe | Out-Null
+        return $true
+    }
+
+    # Store/MSIX or future installations may be discoverable only through the
+    # Start menu application registry.
+    try {
+        $getStartApps = Get-Command Get-StartApps -ErrorAction SilentlyContinue
+        if ($getStartApps) {
+            $app = Get-StartApps |
+                Where-Object { $_.Name -eq 'Docker Desktop' } |
+                Select-Object -First 1
+            if ($app -and $app.AppID) {
+                Write-Step 'Starting Docker Desktop from the Windows Start menu...'
+                Start-Process -FilePath 'explorer.exe' -ArgumentList @(
+                    "shell:AppsFolder\$($app.AppID)"
+                ) | Out-Null
+                return $true
+            }
+        }
+    }
+    catch {
+        # Fall through to installer bootstrap.
+    }
+
     return $false
+}
+
+function Confirm-DockerDesktopInstall {
+    $message = @"
+Docker commands are installed, but no running Docker engine or Docker Desktop application was found.
+
+Download and open the official Docker Desktop installer now?
+
+The installer is downloaded directly from desktop.docker.com. You will review and accept Docker's terms in the Docker Desktop application before the engine starts.
+"@
+
+    try {
+        Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
+        $result = [System.Windows.Forms.MessageBox]::Show(
+            $message,
+            '4D Quant Research - Docker Desktop required',
+            [System.Windows.Forms.MessageBoxButtons]::YesNo,
+            [System.Windows.Forms.MessageBoxIcon]::Information,
+            [System.Windows.Forms.MessageBoxDefaultButton]::Button1
+        )
+        return ($result -eq [System.Windows.Forms.DialogResult]::Yes)
+    }
+    catch {
+        Write-Host ''
+        Write-Host $message -ForegroundColor Yellow
+        $answer = Read-Host 'Download the installer now? [Y/N]'
+        return @('y', 'yes') -contains $answer.Trim().ToLowerInvariant()
+    }
+}
+
+function Install-DockerDesktopInteractive {
+    $architecture = [string]$env:PROCESSOR_ARCHITECTURE
+    if ($architecture -eq 'ARM64') {
+        $installerUrl = 'https://desktop.docker.com/win/main/arm64/Docker%20Desktop%20Installer.exe'
+    }
+    else {
+        $installerUrl = 'https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe'
+    }
+
+    $installerPath = Join-Path ([System.IO.Path]::GetTempPath()) 'Docker Desktop Installer.exe'
+
+    Write-Step 'Downloading the official Docker Desktop installer...'
+    if (Test-Path -LiteralPath $installerPath) {
+        Remove-Item -LiteralPath $installerPath -Force
+    }
+
+    try {
+        $bits = Get-Command Start-BitsTransfer -ErrorAction SilentlyContinue
+        if ($bits) {
+            Start-BitsTransfer -Source $installerUrl -Destination $installerPath -DisplayName 'Docker Desktop'
+        }
+        else {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            Invoke-WebRequest -Uri $installerUrl -OutFile $installerPath -UseBasicParsing
+        }
+    }
+    catch {
+        if (Test-Path -LiteralPath $installerPath) {
+            Remove-Item -LiteralPath $installerPath -Force -ErrorAction SilentlyContinue
+        }
+        Start-Process 'https://docs.docker.com/desktop/setup/install/windows-install/' | Out-Null
+        throw ("Unable to download Docker Desktop automatically: {0}" -f $_.Exception.Message)
+    }
+
+    $installer = Get-Item -LiteralPath $installerPath
+    if ($installer.Length -lt 50MB) {
+        Remove-Item -LiteralPath $installerPath -Force -ErrorAction SilentlyContinue
+        throw 'The downloaded Docker Desktop installer is unexpectedly small and was not executed.'
+    }
+
+    $signature = Get-AuthenticodeSignature -FilePath $installerPath
+    if ($signature.Status -ne 'Valid') {
+        Remove-Item -LiteralPath $installerPath -Force -ErrorAction SilentlyContinue
+        throw ("Docker Desktop installer signature validation failed: {0}" -f $signature.Status)
+    }
+
+    Write-Step 'Opening Docker Desktop installer in recommended per-user mode...'
+    $process = Start-Process -FilePath $installerPath -Wait -PassThru -ArgumentList @(
+        'install',
+        '--user'
+    )
+    if ($process.ExitCode -ne 0) {
+        throw ("Docker Desktop installer exited with code {0}." -f $process.ExitCode)
+    }
+
+    Remove-Item -LiteralPath $installerPath -Force -ErrorAction SilentlyContinue
+
+    $desktopExe = Get-DockerDesktopExecutable
+    if (-not $desktopExe) {
+        throw 'Docker Desktop installation finished, but the application was not found. Restart Windows, then double-click START.bat again.'
+    }
+
+    Write-Step 'Docker Desktop was installed. Starting it now...'
+    Start-Process -FilePath $desktopExe | Out-Null
+    return $true
 }
 
 function Wait-ForDocker {
@@ -54,7 +260,7 @@ function Wait-ForDocker {
     }
 
     Write-Progress -Activity 'Waiting for Docker Desktop' -Completed
-    throw 'Docker Desktop did not become ready within 5 minutes.'
+    throw 'Docker Desktop did not become ready. Complete any first-run agreement or WSL setup shown by Docker Desktop, then double-click START.bat again.'
 }
 
 function Read-DotEnv {
@@ -107,15 +313,26 @@ try {
         Write-Host ''
         Write-Host 'Docker Desktop is required for the one-click launcher.' -ForegroundColor Yellow
         Write-Host 'The official download page will be opened now.'
-        Start-Process 'https://www.docker.com/products/docker-desktop/' | Out-Null
+        Start-Process 'https://docs.docker.com/desktop/setup/install/windows-install/' | Out-Null
         throw 'Docker CLI was not found. Install Docker Desktop, then double-click START.bat again.'
     }
 
     if (-not (Test-DockerDaemon -DockerExe $DockerExe)) {
-        if (-not (Start-DockerDesktop)) {
-            throw 'Docker is installed, but the daemon is not running and Docker Desktop could not be found.'
+        if (Start-DockerDesktop -DockerExe $DockerExe) {
+            Wait-ForDocker -DockerExe $DockerExe
         }
-        Wait-ForDocker -DockerExe $DockerExe
+        elseif (Confirm-DockerDesktopInstall) {
+            [void](Install-DockerDesktopInteractive)
+            $DockerExe = Find-DockerCli
+            if (-not $DockerExe) {
+                throw 'Docker Desktop was installed, but docker.exe could not be found. Restart Windows, then double-click START.bat again.'
+            }
+            Wait-ForDocker -DockerExe $DockerExe -TimeoutSeconds 600
+        }
+        else {
+            Start-Process 'https://docs.docker.com/desktop/setup/install/windows-install/' | Out-Null
+            throw 'Docker Desktop is not installed. Install it once, then double-click START.bat again.'
+        }
     }
 
     $composeVersion = Invoke-NativeCommand -FilePath $DockerExe -ArgumentList @('compose', 'version') -Quiet
