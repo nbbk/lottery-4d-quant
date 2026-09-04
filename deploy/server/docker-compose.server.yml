@@ -1,0 +1,162 @@
+name: lottery4d
+
+x-default-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-backend-common: &backend-common
+  image: lottery-4d-quant-backend:server
+  build:
+    context: ../../backend
+  env_file:
+    - ../../.env
+  environment:
+    DATABASE_URL: ${DATABASE_URL}
+  networks:
+    - appnet
+  logging: *default-logging
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-lottery_quant}
+      POSTGRES_USER: ${POSTGRES_USER:-lottery}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    command:
+      - postgres
+      - -c
+      - max_connections=40
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - effective_cache_size=512MB
+      - -c
+      - maintenance_work_mem=64MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - wal_compression=on
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    shm_size: 128mb
+    mem_limit: 448m
+    pids_limit: 160
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-lottery} -d ${POSTGRES_DB:-lottery_quant}"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks:
+      - appnet
+    logging: *default-logging
+
+  migrate:
+    <<: *backend-common
+    command: ["/app/entrypoint.sh", "migrate"]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+    mem_limit: 384m
+    pids_limit: 160
+
+  api:
+    <<: *backend-common
+    restart: unless-stopped
+    command: ["/app/entrypoint.sh", "api"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    mem_limit: 384m
+    pids_limit: 200
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 15s
+
+  worker:
+    <<: *backend-common
+    restart: unless-stopped
+    command: ["/app/entrypoint.sh", "worker"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    mem_limit: 768m
+    pids_limit: 220
+
+  scheduler:
+    <<: *backend-common
+    restart: unless-stopped
+    command: ["/app/entrypoint.sh", "scheduler"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    mem_limit: 192m
+    pids_limit: 120
+
+  web:
+    image: lottery-4d-quant-web:server
+    build:
+      context: ../../frontend
+      args:
+        VITE_API_BASE_URL: /api/v1
+        VITE_LOCAL_AUTO_AUTH: "false"
+    restart: unless-stopped
+    environment:
+      LOCAL_AUTO_AUTH: "false"
+      WEB_BIND_ADDRESS: 0.0.0.0
+    ports:
+      - "${WEB_BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    mem_limit: 128m
+    pids_limit: 120
+    networks:
+      - appnet
+    logging: *default-logging
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    environment:
+      TUNNEL_TOKEN: ${CF_TUNNEL_TOKEN}
+    command: ["tunnel", "--no-autoupdate", "run"]
+    depends_on:
+      web:
+        condition: service_started
+    mem_limit: 128m
+    pids_limit: 120
+    networks:
+      - appnet
+    logging: *default-logging
+
+  quick-tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: ["quick-tunnel"]
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "--url", "http://web:80"]
+    depends_on:
+      web:
+        condition: service_started
+    mem_limit: 128m
+    pids_limit: 120
+    networks:
+      - appnet
+    logging: *default-logging
+
+volumes:
+  postgres_data:
+    name: lottery4d_postgres_data
+
+networks:
+  appnet:
+    name: lottery4d_appnet
+    driver: bridge

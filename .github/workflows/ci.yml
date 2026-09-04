@@ -87,11 +87,13 @@ jobs:
             'UPDATE_AND_START.bat',
             'FIX_DOCKER_AND_START.bat',
             'REPAIR_DOCKER.bat',
+            'DEPLOY_TO_SERVER.bat',
             'STOP.bat',
             'LOGS.bat',
             'scripts\windows-common.ps1',
             'scripts\start-windows.ps1',
             'scripts\repair-docker-windows.ps1',
+            'scripts\deploy-server-windows.ps1',
             'scripts\stop-windows.ps1',
             'scripts\logs-windows.ps1'
           )
@@ -164,8 +166,16 @@ jobs:
       - uses: actions/checkout@v4
       - name: Prepare non-secret test configuration
         run: cp .env.example .env
-      - name: Validate Compose configuration
+      - name: Validate local Compose configuration
         run: docker compose config >/dev/null
+      - name: Validate server deployment configuration and scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n deploy/server/install.sh
+          bash -n deploy/server/update.sh
+          bash -n deploy/server/backup.sh
+          docker compose --env-file .env -f deploy/server/docker-compose.server.yml config >/dev/null
       - name: Build lightweight web runtime target
         run: docker build --target runtime-base --tag lottery-4d-quant-web-runtime-test ./frontend
       - name: Validate local automatic authentication
