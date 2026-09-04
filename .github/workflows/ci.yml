@@ -39,7 +39,7 @@ jobs:
       ADMIN_API_KEY: test-admin-key
       APP_ENV: test
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -65,7 +65,7 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -78,7 +78,7 @@ jobs:
     name: Windows / One-click scripts
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Validate launcher files
         shell: powershell
         run: |
@@ -163,7 +163,7 @@ jobs:
     name: Docker Compose / One-click
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Prepare non-secret test configuration
         run: cp .env.example .env
       - name: Validate local Compose configuration
