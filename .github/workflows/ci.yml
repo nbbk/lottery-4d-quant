@@ -89,14 +89,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          image_id="$(docker compose images -q web)"
+          image_name="lottery-4d-quant-web"
+          docker image inspect "$image_name" >/dev/null
           container_id="$(
             docker run -d \
               --add-host api:127.0.0.1 \
               -e LOCAL_AUTO_AUTH=true \
               -e WEB_BIND_ADDRESS=127.0.0.1 \
               -e ADMIN_API_KEY=test_admin_key_abcdefghijklmnopqrstuvwxyz012345 \
-              "$image_id"
+              "$image_name"
           )"
           trap 'docker rm -f "$container_id" >/dev/null 2>&1 || true' EXIT
           sleep 2
