@@ -74,6 +74,85 @@ jobs:
       - name: Type-check and build
         run: npm run build
 
+  windows-launcher:
+    name: Windows / One-click scripts
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate launcher files
+        shell: powershell
+        run: |
+          $required = @(
+            'START.bat',
+            'UPDATE_AND_START.bat',
+            'STOP.bat',
+            'LOGS.bat',
+            'scripts\windows-common.ps1',
+            'scripts\start-windows.ps1',
+            'scripts\stop-windows.ps1',
+            'scripts\logs-windows.ps1'
+          )
+          foreach ($path in $required) {
+            if (-not (Test-Path -LiteralPath $path)) {
+              throw "Missing launcher file: $path"
+            }
+          }
+      - name: Parse scripts with Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $failed = $false
+          Get-ChildItem -LiteralPath scripts -Filter '*-windows.ps1' | ForEach-Object {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile(
+              $_.FullName,
+              [ref]$tokens,
+              [ref]$errors
+            )
+            if ($errors.Count -gt 0) {
+              $failed = $true
+              $errors | ForEach-Object { Write-Error ("{0}: {1}" -f $_.Extent.File, $_.Message) }
+            }
+          }
+          $tokens = $null
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path 'scripts\windows-common.ps1'),
+            [ref]$tokens,
+            [ref]$errors
+          )
+          if ($errors.Count -gt 0) {
+            $failed = $true
+            $errors | ForEach-Object { Write-Error ("{0}: {1}" -f $_.Extent.File, $_.Message) }
+          }
+          if ($failed) {
+            throw 'One or more Windows launcher scripts could not be parsed.'
+          }
+      - name: Verify native stderr and exit-code handling
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . .\scripts\windows-common.ps1
+
+          $success = Invoke-NativeCommand `
+            -FilePath $env:ComSpec `
+            -ArgumentList @('/d', '/c', 'echo expected-stderr 1>&2 & exit /b 0') `
+            -Capture
+          if ($success.ExitCode -ne 0) {
+            throw "Expected exit code 0, got $($success.ExitCode)."
+          }
+          if (-not (($success.Output -join "`n").Contains('expected-stderr'))) {
+            throw 'Native stderr was not captured.'
+          }
+
+          $failure = Invoke-NativeCommand `
+            -FilePath $env:ComSpec `
+            -ArgumentList @('/d', '/c', 'exit /b 7') `
+            -Quiet
+          if ($failure.ExitCode -ne 7) {
+            throw "Expected exit code 7, got $($failure.ExitCode)."
+          }
+
   one-click-container:
     name: Docker Compose / One-click
     runs-on: ubuntu-latest
