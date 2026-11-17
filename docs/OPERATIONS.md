@@ -111,6 +111,13 @@ docker compose logs --tail=300 worker
 - DNS/TLS异常；
 - 返回字段变化。
 
+**第 4 项起采集是多源兜底**：官方被 WAF 拦时自动切 17500 → 500.com →
+qxtool → owlcloud → juhe → liuliu1，单个源失败不等于任务失败。
+先看健康接口（`GET /collectors/sources`）确认是哪个源在失败、
+是不是在冷却期，再决定要不要从 `COLLECTOR_SOURCES` 里摘掉它。
+详见 `docs/DATA_SOURCES.md` §4。只剩一个源可用且它也失败时，
+任务才会 FAILED，run-now 可重跑。
+
 降低访问频率：
 
 ```dotenv
@@ -215,6 +222,20 @@ docker compose exec -T db pg_dump -U lottery -d lottery_quant -Fc |
 ```
 
 备份文件包含开奖记录、官方原始行、模型排名和回测结果，应按敏感运营数据保护。
+
+### 采集源健康、历史补核对与 draws 导出
+
+```bash
+# 各源健康（顺序、开关、冷却、最近成功/失败时间）
+curl -s http://127.0.0.1:8000/api/v1/collectors/sources
+# 手动跑一次历史补核对（最近 30 天内 verified=False 的期）
+docker compose exec api python -m app.cli verify --game all
+# 每月把 draws 全量导出 CSV，和数据库备份放一起
+docker compose exec api python -m app.cli export-draws --out /tmp/draws_$(date +%Y%m).csv
+```
+
+源挂了只改 `.env` 的 `COLLECTOR_SOURCES` 摘掉它，重启 worker /
+scheduler / api。完整教程见 `docs/DATA_SOURCES.md`。
 
 ## 更新
 

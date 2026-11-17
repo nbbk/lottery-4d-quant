@@ -269,6 +269,7 @@ lottery-4d-quant/
 
 - [架构说明](docs/ARCHITECTURE.md)
 - [数据模型](docs/DATA_MODEL.md)
+- [数据源配置教程（多源兜底采集）](docs/DATA_SOURCES.md)
 - [回测方法](docs/METHODOLOGY.md)
 - [运维手册](docs/OPERATIONS.md)
 - [安全策略](SECURITY.md)
