@@ -4,15 +4,28 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.api.deps import DbSession, require_admin
 from app.models import BacktestJob
-from app.schemas.common import BacktestCreate, BacktestJobOut
-from app.services.backtest import create_backtest_job, list_backtest_jobs, process_backtest_job
+from app.schemas.common import (
+    BacktestCreate,
+    BacktestJobOut,
+    BacktestResultList,
+)
+from app.services.backtest import (
+    create_backtest_job,
+    list_backtest_jobs,
+    list_backtest_results,
+    process_backtest_job,
+)
 
 router = APIRouter(prefix="/backtests", tags=["backtests"])
 
 
 @router.get("", response_model=list[BacktestJobOut])
-def get_backtests(session: DbSession, limit: int = Query(default=50, ge=1, le=200)):
-    return list_backtest_jobs(session, limit)
+def get_backtests(
+    session: DbSession,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+):
+    return list_backtest_jobs(session, limit, offset)
 
 
 @router.get("/{job_id}", response_model=BacktestJobOut)
@@ -21,6 +34,20 @@ def get_backtest(job_id: uuid.UUID, session: DbSession):
     if job is None:
         raise HTTPException(status_code=404, detail="job not found")
     return job
+
+
+@router.get("/{job_id}/results", response_model=BacktestResultList)
+def get_backtest_results(
+    job_id: uuid.UUID,
+    session: DbSession,
+    limit: int = Query(default=100, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+):
+    job = session.get(BacktestJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    items, total = list_backtest_results(session, job_id, limit, offset)
+    return {"items": items, "total": total, "limit": limit, "offset": offset}
 
 
 @router.post(

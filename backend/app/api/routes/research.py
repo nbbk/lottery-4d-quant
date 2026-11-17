@@ -1,9 +1,15 @@
-from fastapi import APIRouter, Depends, HTTPException
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.api.deps import DbSession, require_admin
 from app.core.enums import ModelName
-from app.schemas.common import ReplayOut, ReplayRequest
-from app.services.replay import run_historical_replay
+from app.schemas.common import ModelRunOut, ReplayOut, ReplayRequest
+from app.services.replay import (
+    get_replay_run,
+    list_replay_runs,
+    run_historical_replay,
+)
 
 router = APIRouter(prefix="/research", tags=["research"])
 
@@ -24,6 +30,25 @@ def list_models() -> dict:
         ],
         "notice": "模型仅供历史样本外研究，不生成未来期投注建议。",
     }
+
+
+@router.get("/runs", response_model=list[ModelRunOut])
+def list_runs(
+    session: DbSession,
+    limit: int = Query(default=30, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+):
+    return list_replay_runs(session, limit, offset)
+
+
+@router.get("/runs/{run_id}", response_model=ReplayOut)
+def get_run(run_id: uuid.UUID, session: DbSession) -> dict:
+    try:
+        return get_replay_run(session, run_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.post(

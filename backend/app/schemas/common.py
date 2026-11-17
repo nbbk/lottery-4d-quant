@@ -90,6 +90,40 @@ class BacktestJobOut(ORMModel):
     finished_at: datetime | None
 
 
+class BacktestResultOut(ORMModel):
+    id: UUID
+    job_id: UUID
+    target_issue: str
+    target_date: date
+    market: str
+    mask: str
+    k: int
+    hit: bool
+    actual_candidate: str
+    actual_rank: int
+    baseline_probability: float
+    selected_probability_mass: float
+
+
+class BacktestResultList(BaseModel):
+    items: list[BacktestResultOut]
+    total: int
+    limit: int
+    offset: int
+
+
+class ModelRunOut(ORMModel):
+    id: UUID
+    game: str
+    target_issue: str
+    model_name: str
+    model_version: str
+    train_start_issue: str
+    train_end_issue: str
+    train_size: int
+    generated_at: datetime
+
+
 class ReplayRequest(BaseModel):
     game: Game
     target_issue: str = Field(min_length=1, max_length=32)
@@ -138,3 +172,6 @@ class ReplayOut(BaseModel):
     generated_at: datetime
     markets: list[ReplayMarketOut]
     warning: str
+    # 复查接口用：True 表示目标期之前的训练数据与回放当时的 data_hash 一致，
+    # 即当前按现存数据重算的结果与原始榜单一致；False 时 warning 会追加说明。
+    data_hash_verified: bool = True

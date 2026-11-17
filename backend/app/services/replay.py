@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import uuid
 from collections.abc import Sequence
 from typing import Any
 
@@ -11,15 +12,78 @@ from sqlalchemy.orm import Session
 
 from app.core.enums import DEFAULT_K_VALUES, Game, ModelName
 from app.models import Draw, ModelRun, RankingEntry
-from app.quant.markets import actual_candidate, actual_rank, market_views, top_ranked
+from app.quant.markets import (
+    MarketView,
+    actual_candidate,
+    actual_rank,
+    market_views,
+    top_ranked,
+)
 from app.quant.models import build_distribution
-from app.quant.types import DrawVector
+from app.quant.types import DrawVector, RankedCandidate
 
 
 def _data_hash(draws: Sequence[DrawVector]) -> str:
     payload = [[draw.issue, draw.draw_date.isoformat(), *draw.digits] for draw in draws]
     encoded = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode()
     return hashlib.sha256(encoded).hexdigest()
+
+
+def _market_payload(
+    view: MarketView,
+    ranking: Sequence[RankedCandidate],
+    rank: int,
+    actual: str,
+    k_values: Sequence[int],
+) -> dict[str, Any]:
+    """把一个市场视图算成 run_historical_replay 返回的 markets 元素形态。
+
+    ranking 只含 Top max(k_values) 条（与落库的 RankingEntry 一致）；
+    baseline/hit/selected_mass 由候选空间与累计概率质量推导，不依赖全量榜单。
+    """
+    cumulative = np.cumsum([item.probability for item in ranking])
+    baseline_by_k: dict[str, float] = {}
+    hit_by_k: dict[str, bool] = {}
+    selected_mass_by_k: dict[str, float] = {}
+    for k in k_values:
+        effective_k = min(int(k), view.candidate_space)
+        baseline_by_k[str(k)] = effective_k / view.candidate_space
+        hit_by_k[str(k)] = rank <= effective_k
+        selected_mass_by_k[str(k)] = float(cumulative[effective_k - 1])
+    return {
+        "market": view.market,
+        "mask": view.mask.value,
+        "candidate_space": view.candidate_space,
+        "actual_candidate": actual,
+        "actual_rank": rank,
+        "baseline_by_k": baseline_by_k,
+        "hit_by_k": hit_by_k,
+        "selected_mass_by_k": selected_mass_by_k,
+        "ranking": [
+            {
+                "candidate": item.candidate,
+                "rank": item.rank,
+                "probability": item.probability,
+            }
+            for item in ranking
+        ],
+    }
+
+
+def _load_training_rows(
+    session: Session, game: str, target_issue: str
+) -> tuple[list[Draw], int | None]:
+    rows = list(
+        session.scalars(
+            select(Draw)
+            .where(Draw.game == game)
+            .order_by(Draw.draw_date.asc(), Draw.issue.asc(), Draw.id.asc())
+        )
+    )
+    target_index = next(
+        (i for i, row in enumerate(rows) if row.issue == target_issue), None
+    )
+    return rows, target_index
 
 
 def run_historical_replay(
@@ -33,14 +97,7 @@ def run_historical_replay(
     k_values: Sequence[int] = DEFAULT_K_VALUES,
 ) -> dict[str, Any]:
     name = ModelName(model_name)
-    rows = list(
-        session.scalars(
-            select(Draw)
-            .where(Draw.game == game.value)
-            .order_by(Draw.draw_date.asc(), Draw.issue.asc(), Draw.id.asc())
-        )
-    )
-    target_index = next((i for i, row in enumerate(rows) if row.issue == target_issue), None)
+    rows, target_index = _load_training_rows(session, game.value, target_issue)
     if target_index is None:
         raise ValueError("目标期号不存在于数据库中；历史回放不接受未来期号")
     if target_index < min_train_size:
@@ -80,16 +137,6 @@ def run_historical_replay(
         ranking = top_ranked(view.values, view.labels, max_k)
         rank = actual_rank(view.values, view.actual_index)
         actual = actual_candidate(view.mask, target.digits)
-        cumulative = np.cumsum([item.probability for item in ranking])
-        baseline_by_k: dict[str, float] = {}
-        hit_by_k: dict[str, bool] = {}
-        selected_mass_by_k: dict[str, float] = {}
-        for k in normalized_k:
-            effective_k = min(k, view.candidate_space)
-            baseline_by_k[str(k)] = effective_k / view.candidate_space
-            hit_by_k[str(k)] = rank <= effective_k
-            selected_mass_by_k[str(k)] = float(cumulative[effective_k - 1])
-
         session.add_all(
             [
                 RankingEntry(
@@ -104,24 +151,7 @@ def run_historical_replay(
             ]
         )
         markets.append(
-            {
-                "market": view.market,
-                "mask": view.mask.value,
-                "candidate_space": view.candidate_space,
-                "actual_candidate": actual,
-                "actual_rank": rank,
-                "baseline_by_k": baseline_by_k,
-                "hit_by_k": hit_by_k,
-                "selected_mass_by_k": selected_mass_by_k,
-                "ranking": [
-                    {
-                        "candidate": item.candidate,
-                        "rank": item.rank,
-                        "probability": item.probability,
-                    }
-                    for item in ranking
-                ],
-            }
+            _market_payload(view, ranking, rank, actual, normalized_k)
         )
 
     session.commit()
@@ -142,4 +172,84 @@ def run_historical_replay(
             "这是开奖已经发生后的历史伪实时回放：模型只读取目标期之前的数据。"
             "结果不能证明未来开奖可被预测。"
         ),
+    }
+
+
+def list_replay_runs(
+    session: Session, limit: int = 30, offset: int = 0
+) -> list[ModelRun]:
+    return list(
+        session.scalars(
+            select(ModelRun)
+            .order_by(ModelRun.generated_at.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+    )
+
+
+def get_replay_run(session: Session, run_id: uuid.UUID) -> dict[str, Any]:
+    """按 run_id 取回一次历史回放，与 POST /research/replay 同形态返回。
+
+    榜单本身已持久化在 ranking_entries 表；但逐期实际排名（actual_rank）
+    只在原始响应里算过、没有单列存下来，且 EXACT4 的实际组合几乎总在
+    Top 72 之外，无法只从落库的 Top N 反推。因此这里用 ModelRun 存下的
+    模型名、参数与 train_size，从现存 draws 表确定性地重算同一份榜单，
+    并用 run.data_hash 校验训练数据自回放后是否被改过：
+    - 校验通过：重算结果与原始榜单一致；
+    - 校验失败：在 warning 里明示，原始榜单以 ranking_entries 表为准。
+    目标期已不在库里时无法重算，报 ValueError（路由转 422）。
+    """
+    run = session.get(ModelRun, run_id)
+    if run is None:
+        raise LookupError("回放记录不存在")
+    rows, target_index = _load_training_rows(session, run.game, run.target_issue)
+    if target_index is None:
+        raise ValueError("目标期数据已不在数据库中，无法复查该次回放")
+
+    target = rows[target_index]
+    training_rows = rows[:target_index]
+    training = [
+        DrawVector(issue=row.issue, draw_date=row.draw_date, digits=row.digits)
+        for row in training_rows
+    ]
+    data_verified = (
+        len(training_rows) == run.train_size
+        and _data_hash(training) == run.data_hash
+    )
+    distribution = build_distribution(
+        ModelName(run.model_name), training, run.parameters or {}
+    )
+    k_values = list(DEFAULT_K_VALUES)
+    max_k = max(k_values)
+    markets: list[dict[str, Any]] = []
+    for view in market_views(distribution, target.digits):
+        ranking = top_ranked(view.values, view.labels, max_k)
+        rank = actual_rank(view.values, view.actual_index)
+        actual = actual_candidate(view.mask, target.digits)
+        markets.append(_market_payload(view, ranking, rank, actual, k_values))
+
+    warning = (
+        "这是开奖已经发生后的历史伪实时回放：模型只读取目标期之前的数据。"
+        "结果不能证明未来开奖可被预测。"
+    )
+    if not data_verified:
+        warning += (
+            "注意：目标期之前的训练数据自本次回放后发生变化，当前为按现存数据"
+            "重新计算的结果；原始榜单以 ranking_entries 表为准。"
+        )
+    return {
+        "run_id": run.id,
+        "game": run.game,
+        "target_issue": run.target_issue,
+        "target_date": target.draw_date,
+        "actual_four": target.four,
+        "model_name": run.model_name,
+        "train_start_issue": run.train_start_issue,
+        "train_end_issue": run.train_end_issue,
+        "train_size": run.train_size,
+        "generated_at": run.generated_at,
+        "markets": markets,
+        "warning": warning,
+        "data_hash_verified": data_verified,
     }

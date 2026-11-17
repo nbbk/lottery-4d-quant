@@ -7,7 +7,7 @@ from datetime import date, datetime, timezone
 from typing import Any
 
 import numpy as np
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -71,12 +71,45 @@ def create_backtest_job(
     return job
 
 
-def list_backtest_jobs(session: Session, limit: int = 50) -> list[BacktestJob]:
+def list_backtest_jobs(
+    session: Session, limit: int = 50, offset: int = 0
+) -> list[BacktestJob]:
     return list(
         session.scalars(
-            select(BacktestJob).order_by(BacktestJob.created_at.desc()).limit(limit)
+            select(BacktestJob)
+            .order_by(BacktestJob.created_at.desc())
+            .limit(limit)
+            .offset(offset)
         )
     )
+
+
+def list_backtest_results(
+    session: Session, job_id: uuid.UUID, limit: int = 100, offset: int = 0
+) -> tuple[list[BacktestResult], int]:
+    total = (
+        session.scalar(
+            select(func.count())
+            .select_from(BacktestResult)
+            .where(BacktestResult.job_id == job_id)
+        )
+        or 0
+    )
+    items = list(
+        session.scalars(
+            select(BacktestResult)
+            .where(BacktestResult.job_id == job_id)
+            .order_by(
+                BacktestResult.target_issue.asc(),
+                BacktestResult.market.asc(),
+                BacktestResult.mask.asc(),
+                BacktestResult.k.asc(),
+            )
+            .limit(limit)
+            .offset(offset)
+        )
+    )
+    return items, total
 
 
 def claim_next_backtest_job(session: Session) -> uuid.UUID | None:
