@@ -1,29 +1,45 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
 import random
-import re
 import time
 import uuid
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.enums import CollectorMode, Game, RunStatus
 from app.models import CollectorRun, Draw, SourceSnapshot
+from app.services.sources import (
+    THIRD_PARTY_ADAPTER_CLASSES,
+    BaseSourceAdapter,
+    FetchedPage,
+    ParsedDraw,
+    extract_first_four,
+    load_source_health,
+    parse_draw_date,
+    record_source_attempt,
+    result_digits,
+    rule_version_for,
+    source_in_cooldown,
+)
 from app.services.stale_jobs import reclaim_stale_job_if_needed
 
 logger = logging.getLogger(__name__)
 
-_QXC_CURRENT_RULE_FIRST_DRAW = date(2020, 10, 13)
+# 以下名字原来定义在本文件，现已移到 services/sources.py（第三方适配器
+# 与官方解析共用）；这里保留别名，现有引用与测试不用改。
+_parse_date = parse_draw_date
+_rule_version = rule_version_for
 _REQUEST_HEADER_PROFILES: tuple[dict[str, str], ...] = (
     {
         "Referer": "https://www.lottery.gov.cn/",
@@ -50,31 +66,8 @@ class SourceCandidate:
     game_no: str
 
 
-@dataclass(frozen=True, slots=True)
-class ParsedDraw:
-    game: Game
-    issue: str
-    draw_date: date
-    full_result: str
-    digits: tuple[int, int, int, int]
-    rule_version: str
-    source_url: str
-    source_hash: str
-    source_payload: dict[str, Any]
-
-
-@dataclass(frozen=True, slots=True)
-class FetchedPage:
-    game: Game
-    source_url: str
-    page_no: int
-    response_hash: str
-    total_pages: int | None
-    draws: tuple[ParsedDraw, ...]
-
-
 def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def source_candidates(game: Game) -> tuple[SourceCandidate, ...]:
@@ -127,40 +120,6 @@ def _first_value(row: dict[str, Any], keys: tuple[str, ...]) -> str:
         if value is not None and str(value).strip():
             return str(value).strip()
     return ""
-
-
-def _parse_date(raw: str) -> date:
-    value = raw.strip().replace("/", "-")
-    value = value.split("T", 1)[0].split(" ", 1)[0]
-    for pattern in ("%Y-%m-%d", "%Y%m%d"):
-        try:
-            return datetime.strptime(value, pattern).date()
-        except ValueError:
-            continue
-    raise ValueError(f"Unsupported draw date: {raw!r}")
-
-
-def extract_first_four(raw_result: str) -> tuple[int, int, int, int]:
-    result = raw_result.strip()
-    tokens = re.findall(r"\d+", result)
-    if len(tokens) >= 4 and all(len(token) == 1 for token in tokens[:4]):
-        digits = tuple(int(token) for token in tokens[:4])
-        return digits  # type: ignore[return-value]
-    compact = "".join(character for character in result if character.isdigit())
-    if len(compact) < 4:
-        raise ValueError(f"Draw result has fewer than four digits: {raw_result!r}")
-    digits = tuple(int(character) for character in compact[:4])
-    return digits  # type: ignore[return-value]
-
-
-def _rule_version(game: Game, draw_date: date) -> str:
-    if game == Game.P5:
-        return "p5-current"
-    return (
-        "qxc-current"
-        if draw_date >= _QXC_CURRENT_RULE_FIRST_DRAW
-        else "qxc-pre-2020-reform"
-    )
 
 
 def _parse_row(game: Game, row: dict[str, Any], source_url: str) -> ParsedDraw:
@@ -286,6 +245,427 @@ class SportteryClient:
             f"Failed official fetch game={game.value} page={page_no} "
             f"endpoint={candidate.url} gameNo={candidate.game_no}: {last_error}"
         ) from last_error
+
+
+# ---------------------------------------------------------------------------
+# 多源兜底链（第 4 项）：官方优先，失败后按 COLLECTOR_SOURCES 顺序轮询
+# ---------------------------------------------------------------------------
+
+
+class SportteryAdapter(BaseSourceAdapter):
+    """官方源适配器：沿用 SportteryClient（分页 JSON API）。
+
+    官方接口不支持按期号单查，因此 fetch_issues 返回空 dict——
+    交叉核对时链会自动跳过它、试下一个源。注意：这里实例化的是
+    模块级名字 SportteryClient，测试里 monkeypatch
+    app.services.collector.SportteryClient 依然生效。
+    """
+
+    name = "sporttery"
+    group = "official"
+    history_mode = "recent"
+
+    def __init__(self) -> None:
+        self._client: SportteryClient | None = None
+
+    def _get_client(self) -> SportteryClient:
+        if self._client is None:
+            self._client = SportteryClient()
+        return self._client
+
+    def fetch_page(
+        self, game: Game, page_no: int, http: httpx.Client
+    ) -> FetchedPage:
+        client = self._get_client()
+        last_error: Exception | None = None
+        for candidate in source_candidates(game):
+            try:
+                return client.fetch_page(game, candidate, page_no)
+            except Exception as exc:  # noqa: BLE001
+                last_error = exc
+        raise RuntimeError(
+            f"Failed official fetch game={game.value} page={page_no}: {last_error}"
+        ) from last_error
+
+    def fetch_issues(
+        self, game: Game, issues: set[str], http: httpx.Client
+    ) -> dict[str, ParsedDraw]:
+        return {}
+
+    def matches_url(self, url: str) -> bool:
+        return "sporttery.cn" in url
+
+    def close(self) -> None:
+        if self._client is not None:
+            close = getattr(self._client, "close", None)
+            if callable(close):
+                close()
+            self._client = None
+
+
+#: 源注册表：官方 + 第三方。新源 = 适配器类 + 这里 1 行 + 顺序里加名字。
+SOURCE_REGISTRY: dict[str, type[BaseSourceAdapter]] = {
+    "sporttery": SportteryAdapter,
+    **THIRD_PARTY_ADAPTER_CLASSES,
+}
+
+
+def source_group_for_url(url: str) -> str | None:
+    """按 source_url 反推源所属的独立性分组（用于历史补核对分组）。"""
+    for _name, adapter_cls in SOURCE_REGISTRY.items():
+        adapter = adapter_cls()
+        try:
+            if adapter.matches_url(url):
+                return adapter.group
+        finally:
+            adapter.close()
+    return None
+
+
+def build_source_chain(session: Session) -> list[BaseSourceAdapter]:
+    """按 COLLECTOR_SOURCES 的顺序建链（每次采集任务建一次）。
+
+    跳过三类源（只记日志，不报错）：配置里写错的未知名字、没填 Key
+    的 Key 制源、正在冷却期的源（连续失败满阈值后自动降级）。
+    全部跳过时抛错，任务会以清晰的错误失败，而不是静默成功。
+    """
+    health = load_source_health(session)
+    now = utcnow()
+    chain: list[BaseSourceAdapter] = []
+    for name in settings.collector_sources_list:
+        adapter_cls = SOURCE_REGISTRY.get(name)
+        if adapter_cls is None:
+            logger.warning(
+                "collector_sources contains unknown source %r, skipping", name
+            )
+            continue
+        adapter = adapter_cls()
+        if adapter.needs_key and not adapter.has_key():
+            logger.info(
+                "source=%s skipped: no API key configured (set %s in .env)",
+                name,
+                {
+                    "owlcloud": "OWLCLOUD_API_KEY",
+                    "juhe": "JUHE_API_KEY",
+                    "liuliu1": "LIULIU1_API_KEY",
+                }.get(name, "API key"),
+            )
+            continue
+        row = health.get(name)
+        if source_in_cooldown(row, now):
+            logger.warning(
+                "source=%s skipped: in cooldown until %s "
+                "(%d consecutive failures)",
+                name,
+                row.cooldown_until if row else None,
+                row.consecutive_failures if row else 0,
+            )
+            continue
+        chain.append(adapter)
+    if not chain:
+        raise ValueError(
+            "没有可用的采集源：COLLECTOR_SOURCES 里的源全部被跳过"
+            "（未知名字 / 未填 Key / 正在冷却），请检查 .env 配置"
+        )
+    return chain
+
+
+def _shared_http_client() -> httpx.Client:
+    """第三方源共用的 HTTP 客户端（浏览器 UA，见 sources.py 说明）。"""
+    return httpx.Client(
+        timeout=settings.collector_timeout_seconds,
+        follow_redirects=True,
+        headers={
+            "Accept": "*/*",
+            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.7",
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/126.0.0.0 Safari/537.36"
+            ),
+        },
+    )
+
+
+def fetch_page_with_fallback(
+    session: Session,
+    chain: list[BaseSourceAdapter],
+    game: Game,
+    page_no: int,
+    http: httpx.Client,
+    *,
+    preferred: BaseSourceAdapter | None = None,
+) -> tuple[FetchedPage, BaseSourceAdapter]:
+    """取一页：优先用 preferred（上一页成功的源），失败则按链顺序试其他源。
+
+    第 1 页要求必须拿到非空数据（空页 = 该源没数，继续试下一个）；
+    第 2 页起空页表示“没有更多数据”，直接返回（调用方 break）。
+    每次尝试都记结构化日志与健康状态；全部源都失败才抛错。
+    """
+    ordered = list(chain)
+    if preferred is not None and preferred in ordered:
+        ordered.remove(preferred)
+        ordered.insert(0, preferred)
+    errors: list[str] = []
+    for adapter in ordered:
+        started = time.monotonic()
+        try:
+            page = adapter.fetch_page(game, page_no, http)
+            latency_ms = int((time.monotonic() - started) * 1000)
+            if page_no == 1 and not page.draws:
+                logger.info(
+                    "source=%s status=empty game=%s page=%d latency_ms=%d",
+                    adapter.name,
+                    game.value,
+                    page_no,
+                    latency_ms,
+                )
+                errors.append(f"{adapter.name}: empty page 1")
+                continue
+            record_source_attempt(
+                session, adapter.name, ok=True, latency_ms=latency_ms
+            )
+            logger.info(
+                "source=%s status=ok game=%s page=%d rows=%d latency_ms=%d",
+                adapter.name,
+                game.value,
+                page_no,
+                len(page.draws),
+                latency_ms,
+            )
+            return page, adapter
+        except Exception as exc:  # noqa: BLE001
+            latency_ms = int((time.monotonic() - started) * 1000)
+            record_source_attempt(
+                session, adapter.name, ok=False, latency_ms=latency_ms, error=str(exc)
+            )
+            logger.warning(
+                "source=%s status=fail game=%s page=%d latency_ms=%d error=%s",
+                adapter.name,
+                game.value,
+                page_no,
+                latency_ms,
+                exc,
+            )
+            errors.append(f"{adapter.name}: {exc}")
+    raise RuntimeError(
+        f"All collector sources failed game={game.value} page={page_no}: "
+        + "; ".join(errors)
+    )
+
+
+def _same_draw(left: ParsedDraw, right: ParsedDraw) -> bool:
+    """两源对同一期的比对口径：日期 + 全部号码数字相同才算一致。"""
+    return (
+        left.draw_date == right.draw_date
+        and result_digits(left.full_result) == result_digits(right.full_result)
+    )
+
+
+def crosscheck_draws(
+    session: Session,
+    game: Game,
+    draws: list[ParsedDraw],
+    primary_name: str,
+    chain: list[BaseSourceAdapter],
+    http: httpx.Client,
+    *,
+    max_check: int,
+    max_single_queries: int,
+) -> dict[str, Any]:
+    """交叉核对：用链上另一个独立分组的源比对抽样期，一致的置 verified=True。
+
+    规则（见核查记录 §4.2）：verified=True 当且仅当两个及以上相互
+    独立的源对同一期（期号、日期、号码）完全一致；qxtool 与官方算
+    同一上游，不算两源。只升级 False→True，永不降级；不一致的期
+    不覆盖、不静默取后者，只记告警日志留待人工。找不到可用核对源
+    时返回 checked=0，不报错（数据照常入库、verified 保持 False）。
+    """
+    result: dict[str, Any] = {"checked": 0, "verified": 0, "mismatched": []}
+    if max_check <= 0 or not draws:
+        return result
+    primary_group = next(
+        (a.group for a in chain if a.name == primary_name),
+        primary_name,
+    )
+    sample = sorted(draws, key=lambda d: (d.draw_date, d.issue), reverse=True)[
+        :max_check
+    ]
+    wanted = {draw.issue for draw in sample}
+    by_issue = {draw.issue: draw for draw in sample}
+    for adapter in chain:
+        if adapter.name == primary_name or adapter.group == primary_group:
+            continue
+        # 核对成败也记健康：日常 recent 模式下 500.com/qxtool 几乎不会
+        # 被用来取页，只在核对里出现；不记这里，它们的健康永远是空白。
+        started = time.monotonic()
+        try:
+            if adapter.bulk_lookup:
+                other = adapter.fetch_issues(game, wanted, http)
+            elif adapter.single_lookup:
+                other = adapter.fetch_issues(
+                    game, set(sorted(wanted)[:max_single_queries]), http
+                )
+            else:
+                continue
+        except Exception as exc:  # noqa: BLE001
+            record_source_attempt(
+                session,
+                adapter.name,
+                ok=False,
+                latency_ms=int((time.monotonic() - started) * 1000),
+                error=f"crosscheck failed: {exc}",
+            )
+            logger.warning(
+                "crosscheck source=%s failed game=%s: %s", adapter.name, game.value, exc
+            )
+            continue
+        record_source_attempt(
+            session,
+            adapter.name,
+            ok=True,
+            latency_ms=int((time.monotonic() - started) * 1000),
+        )
+        if not other:
+            continue
+        matched: list[str] = []
+        for issue, candidate in other.items():
+            mine = by_issue.get(issue)
+            if mine is None:
+                continue
+            result["checked"] += 1
+            if _same_draw(mine, candidate):
+                matched.append(issue)
+            else:
+                result["mismatched"].append(
+                    {
+                        "issue": issue,
+                        "ours": f"{mine.draw_date} {mine.full_result}",
+                        "theirs": f"{candidate.draw_date} {candidate.full_result}",
+                        "source": adapter.name,
+                    }
+                )
+                logger.warning(
+                    "crosscheck mismatch game=%s issue=%s primary=%s "
+                    "ours=%s %s theirs(%s)=%s %s (kept ours, verified stays False)",
+                    game.value,
+                    issue,
+                    primary_name,
+                    mine.draw_date,
+                    mine.full_result,
+                    adapter.name,
+                    candidate.draw_date,
+                    candidate.full_result,
+                )
+        if matched:
+            session.execute(
+                update(Draw)
+                .where(
+                    Draw.game == game.value,
+                    Draw.issue.in_(matched),
+                    Draw.verified.is_(False),
+                )
+                .values(verified=True)
+            )
+            session.commit()
+            result["verified"] = len(matched)
+            logger.info(
+                "crosscheck game=%s primary=%s against=%s checked=%d verified=%d",
+                game.value,
+                primary_name,
+                adapter.name,
+                result["checked"],
+                result["verified"],
+            )
+        return result
+    return result
+
+
+def verify_unverified_history(
+    session: Session,
+    game: Game,
+    chain: list[BaseSourceAdapter],
+    http: httpx.Client,
+) -> dict[str, Any]:
+    """历史补核对：把最近 N 天内 verified=False 的期重新拿第二源比对一次。
+
+    每次采集成功后顺带跑（有界：天数与条数见 settings）。按这些期
+    当初的来源分组，每组用另一个独立分组的源核对——同一上游的源
+    不算数。永不抛错（核对失败只记日志），不影响本次采集任务的状态。
+    """
+    summary: dict[str, Any] = {"checked": 0, "verified": 0, "mismatched": []}
+    days = settings.collector_verify_history_days
+    limit = settings.collector_verify_history_limit
+    if (
+        not settings.collector_verify_crosscheck
+        or days <= 0
+        or limit <= 0
+        or settings.collector_crosscheck_sample <= 0
+    ):
+        return summary
+    cutoff = utcnow().date() - timedelta(days=days)
+    rows = list(
+        session.scalars(
+            select(Draw)
+            .where(
+                Draw.game == game.value,
+                Draw.verified.is_(False),
+                Draw.draw_date >= cutoff,
+            )
+            .order_by(Draw.draw_date.desc(), Draw.issue.desc())
+            .limit(limit)
+        )
+    )
+    if not rows:
+        return summary
+    # 按当初的来源分组；组内期的 primary 就是该组，核对源由
+    # crosscheck_draws 按“不同分组”挑。
+    by_group: dict[str, list[ParsedDraw]] = {}
+    for row in rows:
+        group = source_group_for_url(row.source_url) or "unknown"
+        by_group.setdefault(group, []).append(
+            ParsedDraw(
+                game=game,
+                issue=row.issue,
+                draw_date=row.draw_date,
+                full_result=row.full_result,
+                digits=row.digits,
+                rule_version=row.rule_version,
+                source_url=row.source_url,
+                source_hash=row.source_hash,
+                source_payload=row.source_payload,
+            )
+        )
+    for group, group_draws in by_group.items():
+        primary_name = next(
+            (a.name for a in chain if a.group == group),
+            group,
+        )
+        try:
+            part = crosscheck_draws(
+                session,
+                game,
+                group_draws,
+                primary_name,
+                chain,
+                http,
+                max_check=len(group_draws),
+                max_single_queries=settings.collector_crosscheck_max_single_queries,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("history verify sweep failed game=%s: %s", game.value, exc)
+            continue
+        summary["checked"] += part["checked"]
+        summary["verified"] += part["verified"]
+        summary["mismatched"].extend(part["mismatched"])
+    if summary["checked"]:
+        logger.info(
+            "history verify sweep game=%s checked=%d verified=%d",
+            game.value,
+            summary["checked"],
+            summary["verified"],
+        )
+    return summary
 
 
 def create_collector_job(
@@ -444,23 +824,17 @@ def process_collector_job(
     session.commit()
 
     game = Game(run.game)
-    candidates = source_candidates(game)
-    selected: SourceCandidate | None = None
+    chain: list[BaseSourceAdapter] = []
     try:
-        with SportteryClient() as client:
-            first_page: FetchedPage | None = None
-            errors: list[str] = []
-            for candidate in candidates:
-                try:
-                    first_page = client.fetch_page(game, candidate, 1)
-                    selected = candidate
-                    break
-                except Exception as exc:  # noqa: BLE001
-                    errors.append(str(exc))
-            if first_page is None or selected is None:
-                raise RuntimeError("; ".join(errors) or "No official endpoint succeeded")
-
+        chain = build_source_chain(session)
+        selected: BaseSourceAdapter | None = None
+        job_draws: list[ParsedDraw] = []
+        with _shared_http_client() as http:
+            first_page, selected = fetch_page_with_fallback(
+                session, chain, game, 1, http
+            )
             _persist_page(session, run, first_page)
+            job_draws.extend(first_page.draws)
             total_limit = run.requested_pages
             if first_page.total_pages:
                 total_limit = min(total_limit, first_page.total_pages)
@@ -468,10 +842,36 @@ def process_collector_job(
             for page_no in range(2, total_limit + 1):
                 if settings.collector_page_delay_seconds:
                     time.sleep(settings.collector_page_delay_seconds)
-                page = client.fetch_page(game, selected, page_no)
+                page, selected = fetch_page_with_fallback(
+                    session, chain, game, page_no, http, preferred=selected
+                )
                 if not page.draws:
                     break
                 _persist_page(session, run, page)
+                job_draws.extend(page.draws)
+
+            # 写入时交叉核对 + 历史补核对（第 4 项盘活 verified 字段）。
+            # 两者都是 best-effort：核对本身失败不影响本次任务成功。
+            if selected is not None and settings.collector_verify_crosscheck:
+                try:
+                    crosscheck_draws(
+                        session,
+                        game,
+                        job_draws,
+                        selected.name,
+                        chain,
+                        http,
+                        max_check=settings.collector_crosscheck_sample,
+                        max_single_queries=settings.collector_crosscheck_max_single_queries,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("crosscheck failed game=%s: %s", game.value, exc)
+                try:
+                    verify_unverified_history(session, game, chain, http)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning(
+                        "history verify sweep failed game=%s: %s", game.value, exc
+                    )
 
         run = session.get(CollectorRun, run_id)
         if run is None:  # pragma: no cover
@@ -492,3 +892,7 @@ def process_collector_job(
         session.commit()
         logger.exception("collector job %s failed", run_id)
         return failed
+    finally:
+        for adapter in chain:
+            with contextlib.suppress(Exception):
+                adapter.close()

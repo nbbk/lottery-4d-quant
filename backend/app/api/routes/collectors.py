@@ -4,11 +4,82 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 
 from app.api.deps import DbSession, require_admin
-from app.models import CollectorRun
-from app.schemas.common import CollectRequest, CollectorRunOut
-from app.services.collector import create_collector_job, process_collector_job
+from app.core.config import settings
+from app.models import CollectorRun, SourceHealth
+from app.schemas.common import CollectorRunOut, CollectRequest, SourceStatusOut
+from app.services.collector import (
+    SOURCE_REGISTRY,
+    create_collector_job,
+    process_collector_job,
+    utcnow,
+)
+from app.services.sources import load_source_health, source_in_cooldown
 
 router = APIRouter(prefix="/collectors", tags=["collectors"])
+
+
+@router.get("/sources", response_model=list[SourceStatusOut])
+def list_sources(session: DbSession):
+    """各采集源的健康状态（第 4 项）：顺序、开关、冷却、最近成功/失败。
+
+    状态来自 source_health 表（Worker 与 API 两进程共见），没跑过
+    的源显示默认值。Key 只返回“有没有配”，不返回 Key 本身。
+    """
+    health = load_source_health(session)
+    now = utcnow()
+    configured = settings.collector_sources_list
+    out: list[SourceStatusOut] = []
+    for name in configured:
+        adapter_cls = SOURCE_REGISTRY.get(name)
+        if adapter_cls is None:
+            out.append(
+                SourceStatusOut(
+                    name=name,
+                    group="unknown",
+                    history_mode="unknown",
+                    needs_key=False,
+                    has_key=False,
+                    enabled=False,
+                    status_detail="配置里的未知源名，链里没有这个源",
+                    consecutive_failures=0,
+                    in_cooldown=False,
+                    cooldown_until=None,
+                    last_success_at=None,
+                    last_failure_at=None,
+                    last_error=None,
+                    last_latency_ms=None,
+                )
+            )
+            continue
+        adapter = adapter_cls()
+        row: SourceHealth | None = health.get(name)
+        in_cooldown = source_in_cooldown(row, now)
+        if adapter.needs_key and not adapter.has_key():
+            enabled, detail = False, "未填 Key，已跳过（在 .env 里填 Key 后重启生效）"
+        elif in_cooldown:
+            enabled, detail = False, "连续失败满阈值，正在冷却期"
+        else:
+            enabled, detail = True, "启用中"
+        out.append(
+            SourceStatusOut(
+                name=name,
+                group=adapter.group,
+                history_mode=adapter.history_mode,
+                needs_key=adapter.needs_key,
+                has_key=adapter.has_key(),
+                enabled=enabled,
+                status_detail=detail,
+                consecutive_failures=row.consecutive_failures if row else 0,
+                in_cooldown=in_cooldown,
+                cooldown_until=row.cooldown_until if row else None,
+                last_success_at=row.last_success_at if row else None,
+                last_failure_at=row.last_failure_at if row else None,
+                last_error=row.last_error if row else None,
+                last_latency_ms=row.last_latency_ms if row else None,
+            )
+        )
+        adapter.close()
+    return out
 
 
 @router.get("/runs", response_model=list[CollectorRunOut])

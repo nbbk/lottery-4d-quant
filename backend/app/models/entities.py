@@ -128,6 +128,31 @@ class SourceSnapshot(Base):
     )
 
 
+class SourceHealth(Base):
+    """采集源健康状态（多源兜底，第 4 项）。
+
+    每个源一行：连续失败计数、冷却截止、最近成功/失败时间与错误。
+    Worker 与 API 是两个进程，健康状态必须落库两边才能同时看到；
+    只放内存的话，API 进程的健康接口永远是空的。
+    """
+
+    __tablename__ = "source_health"
+
+    source: Mapped[str] = mapped_column(String(32), primary_key=True)
+    consecutive_failures: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    cooldown_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_failure_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(Text)
+    last_latency_ms: Mapped[int | None] = mapped_column(Integer)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+
 class CollectorRun(Base):
     __tablename__ = "collector_runs"
     __table_args__ = (

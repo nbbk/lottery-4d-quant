@@ -55,6 +55,31 @@ class CollectRequest(BaseModel):
     mode: CollectorMode | None = None
 
 
+class SourceStatusOut(BaseModel):
+    """GET /collectors/sources 的单源健康状态（第 4 项）。
+
+    只返回“有没有配 Key”（has_key），永远不返回 Key 本身；has_key
+    只对需要 Key 的源有意义，免 Key 的源恒为 False。
+    enabled=False 的源是配置里被跳过的（未填 Key / 正在冷却期 /
+    未知名字），原因写在 status_detail 里。
+    """
+
+    name: str
+    group: str
+    history_mode: str
+    needs_key: bool
+    has_key: bool
+    enabled: bool
+    status_detail: str
+    consecutive_failures: int
+    in_cooldown: bool
+    cooldown_until: datetime | None
+    last_success_at: datetime | None
+    last_failure_at: datetime | None
+    last_error: str | None
+    last_latency_ms: int | None
+
+
 class BacktestCreate(BaseModel):
     game: Game
     model_name: ModelName = ModelName.BAYESIAN_POSITION
