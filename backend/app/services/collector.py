@@ -406,14 +406,35 @@ def _persist_page(
     return inserted, updated
 
 
-def process_collector_job(session: Session, run_id: uuid.UUID) -> CollectorRun:
+def process_collector_job(
+    session: Session, run_id: uuid.UUID, *, allow_running: bool = False
+) -> CollectorRun:
+    """执行一次采集任务（同步跑完整个采集过程）。
+
+    重跑语义（与回测 process_backtest_job 对齐，只有 SUCCEEDED 才直接返回）：
+    - QUEUED：正常执行。
+    - FAILED：清掉错误与计数器、刷新 started_at 后重新执行。
+    - SUCCEEDED：直接返回原记录，不静默重采。
+    - RUNNING：默认直接返回原记录（可能正被 Worker 执行，不抢跑）；
+      Worker 自己先 claim（置 RUNNING）再调本函数，因此 Worker 须传
+      allow_running=True。run-now 路由不传该参数。
+    """
     run = session.get(CollectorRun, run_id)
     if run is None:
         raise ValueError("Collector job not found")
-    if run.status not in {RunStatus.RUNNING.value, RunStatus.QUEUED.value}:
+    if run.status == RunStatus.SUCCEEDED.value:
         return run
+    if run.status == RunStatus.RUNNING.value and not allow_running:
+        return run
+    was_failed = run.status == RunStatus.FAILED.value
+    if was_failed:
+        run.pages_fetched = 0
+        run.rows_received = 0
+        run.rows_inserted = 0
+        run.rows_updated = 0
+        run.finished_at = None
     run.status = RunStatus.RUNNING.value
-    run.started_at = run.started_at or utcnow()
+    run.started_at = utcnow() if was_failed else (run.started_at or utcnow())
     run.error_message = None
     session.commit()
 

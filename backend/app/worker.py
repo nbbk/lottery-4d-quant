@@ -28,7 +28,9 @@ def main() -> None:
         with factory() as session:
             collector_id = claim_next_collector_job(session)
             if collector_id is not None:
-                process_collector_job(session, collector_id)
+                # Worker 先 claim（置 RUNNING）再执行，须显式放行 RUNNING 状态；
+                # run-now 路由不传该参数，RUNNING 的任务不会被抢跑。
+                process_collector_job(session, collector_id, allow_running=True)
                 handled = True
         if not handled:
             with factory() as session:

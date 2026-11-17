@@ -12,10 +12,17 @@ router = APIRouter(prefix="/collectors", tags=["collectors"])
 
 
 @router.get("/runs", response_model=list[CollectorRunOut])
-def list_runs(session: DbSession, limit: int = Query(default=30, ge=1, le=100)):
+def list_runs(
+    session: DbSession,
+    limit: int = Query(default=30, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+):
     return list(
         session.scalars(
-            select(CollectorRun).order_by(CollectorRun.created_at.desc()).limit(limit)
+            select(CollectorRun)
+            .order_by(CollectorRun.created_at.desc())
+            .limit(limit)
+            .offset(offset)
         )
     )
 
