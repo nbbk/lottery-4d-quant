@@ -77,8 +77,14 @@ http://服务器IP:8080
 
 ```bash
 cd /opt/lottery-4d-quant
-RECONFIGURE=1 bash deploy/server/install.sh
+bash deploy/server/install.sh --reconfigure
 ```
+
+也可以用环境变量（效果相同）：`RECONFIGURE=1 bash deploy/server/install.sh`。
+重配时会重新询问模式/域名/端口；`.env` 里手工加的变量（如
+`SPORTTERY_HISTORY_URL`）会被保留，只更新脚本管理的键；数据库密码、
+管理密钥与僵尸回收阈值等已调过的自定义值同样保留。Windows 上重新双击
+`DEPLOY_TO_SERVER.bat` 时会先问是否重配，选 `y` 才会走这条路。
 
 ## Quick Tunnel
 
@@ -92,12 +98,44 @@ https://随机名称.trycloudflare.com
 
 ## 更新
 
-从 Windows 再次双击 `DEPLOY_TO_SERVER.bat`，会上传当前版本并重建服务。服务器内是 Git 工作副本时也可以执行：
+更新分两条真实可用的路（以实际部署方式为准）：
+
+1. **包更新（标准部署走这条）**：从 Windows 再次双击 `DEPLOY_TO_SERVER.bat`，
+   会上传当前版本并重建服务；也可以手动把部署包传到服务器后跑：
+
+   ```bash
+   cd /opt/lottery-4d-quant
+   bash deploy/server/update.sh --package /tmp/lottery-4d-quant-deploy.tar.gz
+   ```
+
+   解压覆盖代码时 `.env` 绝不覆盖（解压前还会自动备份一份
+   `.env.update-bak-时间戳`），然后校验 compose 并重建服务。
+2. **Git 更新（仅服务器是 git clone 的工作副本时）**：
+
+   ```bash
+   cd /opt/lottery-4d-quant
+   bash deploy/server/update.sh
+   ```
+
+   要求工作区干净，否则拒绝 pull。标准打包部署的服务器上没有 `.git`
+   （打包时排除了它），这条路走不通时脚本会直接报错并告诉你改用包更新，
+   而不是静默“更新完成”。
+
+安装器在装前会做前置检查（`WEB_PORT` 是否被占、域名 DNS 是否解析、
+`docker compose config` 是否通过），失败在构建之前就报出来；跳过检查
+只在确认检查误报时用：`SKIP_PREFLIGHT=1 bash deploy/server/install.sh`。
+
+## 全量同步（服务器）
+
+首次部署后的一次性全量同步（500 页，约 5 万期），不要用本地版
+`scripts/full-sync.sh`（它会去找本地项目的 `api` 容器）：
 
 ```bash
 cd /opt/lottery-4d-quant
-bash deploy/server/update.sh
+bash scripts/full-sync.sh --server
 ```
+
+Windows 上对应：`.\scripts\full-sync.ps1 -Server`。
 
 ## 备份
 
@@ -117,6 +155,20 @@ bash deploy/server/backup.sh
 ```bash
 RETENTION_DAYS=30 bash deploy/server/backup.sh
 ```
+
+文件名跟 `POSTGRES_DB` 走（默认 `lottery_quant_时间戳.dump`）。db 容器
+没运行时脚本直接报错，不留空备份文件。
+
+每日自动备份（默认不启用，由用户显式安装一次）：
+
+```bash
+sudo cp deploy/server/lottery4d-backup.service deploy/server/lottery4d-backup.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now lottery4d-backup.timer
+systemctl list-timers lottery4d-backup.timer   # 确认下次触发时间
+```
+
+定时任务每天 03:00 跑一次；服务器当时关机则开机后补跑。
 
 ## 2 GB 内存服务器
 

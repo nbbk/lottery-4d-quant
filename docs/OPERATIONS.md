@@ -133,6 +133,57 @@ docker compose logs -f worker
 
 任务是持久化的，Worker重启不会删除排队任务。
 
+### Worker 僵尸任务（RUNNING 卡住）与串行饿死
+
+Worker 被 kill -9 或机器重启后，正在跑的任务会卡在 RUNNING。系统有两层
+回收，都只看 `started_at` 超时、不靠心跳：
+
+- Worker 每轮 claim 之前顺带回收一次：RUNNING 超过阈值即翻为 FAILED，
+  界面上点重跑按钮即可恢复；阈值按任务类型配，默认采集 3600 秒、回测
+  14400 秒（`COLLECTOR_STALE_RUNNING_TIMEOUT_SECONDS` /
+  `BACKTEST_STALE_RUNNING_TIMEOUT_SECONDS`，.env 可改）。
+- 即使 Worker 全停了，在界面上对僵尸任务点一次 run-now 也会先回收再重跑，
+  不用等 Worker。
+
+run-now 各状态语义（采集与回测两边一致）：QUEUED 正常执行；FAILED 重新
+执行（回测会先删旧结果）；SUCCEEDED 原样返回；RUNNING 原样返回不抢跑，
+只有超时僵尸会被回收后重跑。
+
+串行问题：Worker 是单线程，一个采集任务因官方接口拖延（重试可达数分钟、
+全量同步可达十几分钟）会饿死后面排队的回测任务。刻意不改成进程内多线程
+（线程间 session/信号与优雅停机的复杂度，收益与多起一个容器相同）。
+要分流就再起一个 Worker 容器、两个进程各认领一种类型，例如本地加一个
+override 文件（服务器版把 `build.context` 改成 `../../backend`、
+`env_file` 改成 `../../.env`、compose 文件改成服务器版）：
+
+```yaml
+# docker-compose.worker-split.yml
+services:
+  worker:
+    environment:
+      WORKER_JOB_TYPES: collector
+  worker-backtest:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://lottery:change-this-password@db:5432/lottery_quant}
+      WORKER_JOB_TYPES: backtest
+    command: ["/app/entrypoint.sh", "worker"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks: [appnet]
+```
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.worker-split.yml up -d
+```
+
+认领与回收都用 `FOR UPDATE SKIP LOCKED`，两个 Worker 不会抢同一个任务、
+不会重复回收同一行。
+
 ### 回测很慢
 
 `EXACT4` 每个目标期需要对10000个候选评分。先把“最多评估期数”设为100或500验证流程，再扩大。
