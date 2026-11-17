@@ -30,6 +30,7 @@ from app.models import (
     Draw,
     ModelRun,
     RankingEntry,
+    SourceHealth,
     SourceSnapshot,
 )
 from app.services.collector import (
@@ -76,7 +77,23 @@ def session():
 
 
 @pytest.fixture(autouse=True)
+def _pin_collector_sources(monkeypatch: pytest.MonkeyPatch) -> None:
+    """第 4 项起 process_collector_job 默认会轮询第三方源；旧测试钉死
+    只用官方源（配合桩掉的 SportteryClient），不发任何真实请求。"""
+    monkeypatch.setattr(
+        "app.core.config.settings.collector_sources", "sporttery"
+    )
+
+
+@pytest.fixture(autouse=True)
 def _clean(session) -> None:
+    # 健康表也要清：失败计数不清零，单个测试内多次跑失败任务会
+    # 把 sporttery 打进冷却，build_source_chain 就会跳过它。
+    for model in (
+        SourceHealth,
+    ):
+        session.execute(delete(model))
+    session.commit()
     yield
     for model in (
         RankingEntry,
@@ -85,6 +102,7 @@ def _clean(session) -> None:
         BacktestJob,
         CollectorRun,
         Draw,
+        SourceHealth,
         SourceSnapshot,
     ):
         session.execute(delete(model))
