@@ -363,6 +363,9 @@ def test_collector_running_run_now_does_not_rerun(
         session,
         status=RunStatus.RUNNING.value,
         error_message=None,
+        # 第 3 项起 RUNNING 有了超时回收：started_at 须是“新鲜”的（阈值内），
+        # 否则会被视为僵尸先回收再重跑；本用例测的是新鲜 RUNNING 不抢跑。
+        started_at=datetime.now(timezone.utc) - timedelta(minutes=10),
     )
     returned = process_collector_job(session, run.id)
     assert returned.status == RunStatus.RUNNING.value
