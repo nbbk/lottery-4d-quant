@@ -9,8 +9,10 @@ import StatusTag from '@/components/StatusTag.vue'
 const game = ref<'p5' | 'qxc'>('p5')
 const loading = ref(false)
 const syncing = ref(false)
+const rerunningId = ref<string | null>(null)
 const rows = ref<Draw[]>([])
 const runs = ref<CollectorRun[]>([])
+const runsHasMore = ref(false)
 const pager = reactive({ page: 1, pageSize: 30, total: 0 })
 const issue = ref('')
 const pages = ref(3)
@@ -24,7 +26,21 @@ async function loadDraws() {
     pager.total = data.total
   } finally { loading.value = false }
 }
-async function loadRuns() { runs.value = (await api.get<CollectorRun[]>('/collectors/runs', { params: { limit: 20 } })).data }
+async function loadRuns(reset = true) {
+  const offset = reset ? 0 : runs.value.length
+  const { data } = await api.get<CollectorRun[]>('/collectors/runs', { params: { limit: 20, offset } })
+  runs.value = reset ? data : [...runs.value, ...data]
+  runsHasMore.value = data.length === 20
+}
+async function loadMoreRuns() { await loadRuns(false) }
+async function rerun(run: CollectorRun) {
+  rerunningId.value = run.id
+  try {
+    await api.post(`/collectors/runs/${run.id}/run-now`)
+    ElMessage.success('采集任务已重新执行')
+  } catch (error: any) { ElMessage.error(error?.response?.data?.detail ?? '重跑失败，请稍后刷新查看状态') }
+  finally { rerunningId.value = null; await loadRuns() }
+}
 async function sync() {
   syncing.value = true
   try {
@@ -83,7 +99,9 @@ onBeforeUnmount(() => timer && window.clearInterval(timer))
         <el-table-column prop="rows_updated" label="更新" width="90" />
         <el-table-column label="开始时间" min-width="170"><template #default="s">{{ dateTime(s.row.started_at ?? s.row.created_at) }}</template></el-table-column>
         <el-table-column prop="error_message" label="错误" min-width="220" show-overflow-tooltip />
+        <el-table-column label="操作" width="100"><template #default="s"><el-button v-if="s.row.status === 'failed'" size="small" :loading="rerunningId === s.row.id" @click="rerun(s.row)">重跑</el-button></template></el-table-column>
       </el-table>
+      <div v-if="runsHasMore" class="pagination-row"><el-button @click="loadMoreRuns">加载更多</el-button></div>
     </section>
   </div>
 </template>

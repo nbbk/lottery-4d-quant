@@ -115,6 +115,40 @@ export interface ReplayResult {
   warning: string
 }
 
+export interface BacktestResult {
+  id: string
+  job_id: string
+  target_issue: string
+  target_date: string
+  market: string
+  mask: string
+  k: number
+  hit: boolean
+  actual_candidate: string
+  actual_rank: number
+  baseline_probability: number
+  selected_probability_mass: number
+}
+
+export interface BacktestResultList {
+  items: BacktestResult[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export interface ModelRunSummary {
+  id: string
+  game: string
+  target_issue: string
+  model_name: string
+  model_version: string
+  train_start_issue: string
+  train_end_issue: string
+  train_size: number
+  generated_at: string
+}
+
 export function saveAdminKey(key: string): void {
   if (key.trim()) window.localStorage.setItem('lottery_admin_key', key.trim())
   else window.localStorage.removeItem('lottery_admin_key')

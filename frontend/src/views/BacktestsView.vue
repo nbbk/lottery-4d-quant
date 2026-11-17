@@ -2,17 +2,27 @@
 import { VideoPlay } from '@element-plus/icons-vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { api, type BacktestJob, type MetricRow } from '@/services/api'
+import { api, type BacktestJob, type BacktestResult, type BacktestResultList, type MetricRow } from '@/services/api'
 import { dateTime, gameName, maskName, modelName, percent } from '@/utils/format'
 import StatusTag from '@/components/StatusTag.vue'
 import LiftChart from '@/components/LiftChart.vue'
 
 const form = reactive({ game: 'p5', model_name: 'bayesian_position', min_train_size: 500, max_targets: 1000 as number | undefined, alpha: 1, window: 0, half_life: 120, pair_alpha: 2, pair_weight: 0.2 })
 const jobs = ref<BacktestJob[]>([])
+const jobsLimit = 50
+const jobsHasMore = ref(false)
 const creating = ref(false)
+const rerunning = ref(false)
 const detail = ref<BacktestJob | null>(null)
 const detailOpen = ref(false)
 const selectedMask = ref('HT')
+const results = ref<BacktestResult[]>([])
+const resultsTotal = ref(0)
+const resultsLoading = ref(false)
+const resultsMask = ref('HT')
+const resultsK = ref(1)
+const resultsHasMore = computed(() => results.value.length < resultsTotal.value)
+const filteredResults = computed(() => results.value.filter((r) => r.mask === resultsMask.value && r.k === resultsK.value))
 let timer: number | undefined
 const chartRows = computed<MetricRow[]>(() => detail.value?.summary?.metrics.filter((r) => r.mask === selectedMask.value) ?? [])
 const parameters = computed(() => {
@@ -21,7 +31,34 @@ const parameters = computed(() => {
   if (form.model_name === 'decay_position') return { alpha: form.alpha, window: form.window, half_life: form.half_life }
   return { alpha: form.alpha, window: form.window, half_life: form.half_life, pair_alpha: form.pair_alpha, pair_weight: form.pair_weight }
 })
-async function load() { jobs.value = (await api.get<BacktestJob[]>('/backtests')).data; if (detail.value) detail.value = jobs.value.find((j) => j.id === detail.value?.id) ?? detail.value }
+async function load() {
+  const { data } = await api.get<BacktestJob[]>('/backtests', { params: { limit: jobsLimit, offset: 0 } })
+  jobs.value = data
+  jobsHasMore.value = data.length === jobsLimit
+  if (detail.value) detail.value = jobs.value.find((j) => j.id === detail.value?.id) ?? detail.value
+}
+async function loadMoreJobs() {
+  const { data } = await api.get<BacktestJob[]>('/backtests', { params: { limit: jobsLimit, offset: jobs.value.length } })
+  jobs.value = [...jobs.value, ...data]
+  jobsHasMore.value = data.length === jobsLimit
+}
+async function rerun(job: BacktestJob) {
+  rerunning.value = true
+  try {
+    await api.post(`/backtests/${job.id}/run-now`)
+    ElMessage.success('回测任务已重新执行')
+  } catch (error: any) { ElMessage.error(error?.response?.data?.detail ?? '重跑失败，请稍后刷新查看状态') }
+  finally { rerunning.value = false; await load() }
+}
+async function loadResults() {
+  if (!detail.value) return
+  resultsLoading.value = true
+  try {
+    const { data } = await api.get<BacktestResultList>(`/backtests/${detail.value.id}/results`, { params: { limit: 100, offset: results.value.length } })
+    resultsTotal.value = data.total
+    results.value = [...results.value, ...data.items]
+  } finally { resultsLoading.value = false }
+}
 async function create() {
   creating.value = true
   try {
@@ -31,7 +68,16 @@ async function create() {
   } catch (error: any) { ElMessage.error(error?.response?.data?.detail ?? '创建失败') }
   finally { creating.value = false }
 }
-function openDetail(job: BacktestJob) { detail.value = job; selectedMask.value = 'HT'; detailOpen.value = true }
+function openDetail(job: BacktestJob) {
+  detail.value = job
+  selectedMask.value = 'HT'
+  results.value = []
+  resultsTotal.value = 0
+  resultsMask.value = 'HT'
+  resultsK.value = job.k_values[0] ?? 1
+  detailOpen.value = true
+  if (job.status === 'succeeded') void loadResults()
+}
 onMounted(async () => { await load(); timer = window.setInterval(load, 3000) })
 onBeforeUnmount(() => timer && window.clearInterval(timer))
 </script>
@@ -62,7 +108,9 @@ onBeforeUnmount(() => timer && window.clearInterval(timer))
         <el-table-column label="进度" min-width="180"><template #default="s"><el-progress v-if="s.row.progress_total" :percentage="Math.round(s.row.progress_current / s.row.progress_total * 100)" :stroke-width="7" /><span v-else>等待Worker</span></template></el-table-column>
         <el-table-column label="结论" min-width="300" show-overflow-tooltip><template #default="s">{{ s.row.summary?.conclusion ?? s.row.error_message ?? '—' }}</template></el-table-column>
         <el-table-column label="创建时间" min-width="170"><template #default="s">{{ dateTime(s.row.created_at) }}</template></el-table-column>
+        <el-table-column label="操作" width="100"><template #default="s"><el-button v-if="s.row.status === 'failed'" size="small" :loading="rerunning" @click.stop="rerun(s.row)">重跑</el-button></template></el-table-column>
       </el-table>
+      <div v-if="jobsHasMore" class="pagination-row"><el-button @click="loadMoreJobs">加载更多</el-button></div>
     </section>
   </div>
 
@@ -72,6 +120,8 @@ onBeforeUnmount(() => timer && window.clearInterval(timer))
         <div><span>彩种</span><strong>{{ gameName(detail.game) }}</strong></div><div><span>模型</span><strong>{{ modelName(detail.model_name) }}</strong></div><div><span>状态</span><StatusTag :status="detail.status" /></div><div><span>评估期数</span><strong>{{ detail.summary?.evaluated_targets ?? detail.progress_total }}</strong></div>
       </div>
       <el-alert v-if="detail.summary" :title="detail.summary.conclusion" :type="detail.summary.confirmed_signal_count ? 'warning' : 'info'" show-icon :closable="false" />
+      <el-alert v-if="detail.status === 'failed'" :title="detail.error_message ?? '任务失败'" type="error" show-icon :closable="false" />
+      <div v-if="detail.status === 'failed'" style="margin: 12px 0"><el-button type="primary" :loading="rerunning" @click="rerun(detail)">重跑该任务</el-button></div>
       <template v-if="detail.summary">
         <div class="mask-switch"><el-radio-group v-model="selectedMask" size="small"><el-radio-button v-for="mask in ['HT','T123','T124','T134','T234','EXACT4']" :key="mask" :value="mask">{{ mask }}</el-radio-button></el-radio-group><span>{{ maskName(selectedMask) }}</span></div>
         <LiftChart :rows="chartRows" />
@@ -88,7 +138,23 @@ onBeforeUnmount(() => timer && window.clearInterval(timer))
           <el-table-column label="真实平均排名" min-width="130"><template #default="s">{{ s.row.mean_actual_rank.toFixed(1) }}</template></el-table-column>
         </el-table>
       </template>
-      <el-empty v-else description="任务尚未完成" />
+      <template v-if="detail.status === 'succeeded'">
+        <div class="section-heading"><div><h2>逐期结果</h2><p>已加载 {{ results.length }} / 共 {{ resultsTotal }} 条（全部 mask / K，筛选只影响当前显示）</p></div></div>
+        <div class="mask-switch"><el-radio-group v-model="resultsMask" size="small"><el-radio-button v-for="mask in ['HT','T123','T124','T134','T234','EXACT4']" :key="mask" :value="mask">{{ mask }}</el-radio-button></el-radio-group><el-select v-model="resultsK" style="width: 110px"><el-option v-for="k in detail.k_values" :key="k" :label="`Top ${k}`" :value="k" /></el-select><span>{{ maskName(resultsMask) }}</span></div>
+        <el-table v-loading="resultsLoading" :data="filteredResults" stripe max-height="480">
+          <el-table-column prop="target_issue" label="目标期" width="110" />
+          <el-table-column prop="target_date" label="日期" width="120" />
+          <el-table-column prop="market" label="市场" width="100" />
+          <el-table-column label="命中" width="90"><template #default="s"><el-tag :type="s.row.hit ? 'success' : 'info'" effect="plain">{{ s.row.hit ? '命中' : '未中' }}</el-tag></template></el-table-column>
+          <el-table-column prop="actual_candidate" label="实际组合" width="120" />
+          <el-table-column prop="actual_rank" label="实际排名" width="110" />
+          <el-table-column label="随机基准" width="110"><template #default="s">{{ percent(s.row.baseline_probability, 3) }}</template></el-table-column>
+          <el-table-column label="选中概率质量" width="130"><template #default="s">{{ percent(s.row.selected_probability_mass, 3) }}</template></el-table-column>
+        </el-table>
+        <div v-if="resultsHasMore" class="pagination-row"><el-button :loading="resultsLoading" @click="loadResults">加载更多逐期结果</el-button></div>
+        <el-empty v-if="!resultsLoading && filteredResults.length === 0" description="该 mask / K 下暂无逐期结果" />
+      </template>
+      <el-empty v-if="!detail.summary && detail.status !== 'failed'" description="任务尚未完成" />
     </template>
   </el-drawer>
 </template>

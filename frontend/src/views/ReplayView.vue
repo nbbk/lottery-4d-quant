@@ -2,13 +2,16 @@
 import { Search } from '@element-plus/icons-vue'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { api, type ReplayResult } from '@/services/api'
-import { maskName, modelName, percent } from '@/utils/format'
+import { api, type ModelRunSummary, type ReplayResult } from '@/services/api'
+import { dateTime, gameName, maskName, modelName, percent } from '@/utils/format'
 
 const form = reactive({ game: 'p5', target_issue: '', model_name: 'bayesian_position', min_train_size: 100, alpha: 1, window: 0, half_life: 120, pair_alpha: 2, pair_weight: 0.2 })
 const issues = ref<Array<{ issue: string; draw_date: string }>>([])
 const running = ref(false)
 const result = ref<ReplayResult | null>(null)
+const historyRuns = ref<ModelRunSummary[]>([])
+const historyLoading = ref(false)
+const historyHasMore = ref(false)
 const activeMask = ref('HT')
 const kValues = [1, 3, 6, 9, 18, 36, 72]
 const activeMarket = computed(() => result.value?.markets.find((market) => market.mask === activeMask.value) ?? null)
@@ -23,17 +26,33 @@ async function loadIssues() {
   form.target_issue = issues.value.find((_, index) => index >= 10)?.issue ?? issues.value[0]?.issue ?? ''
   result.value = null
 }
+async function loadHistory(reset = true) {
+  historyLoading.value = true
+  try {
+    const offset = reset ? 0 : historyRuns.value.length
+    const { data } = await api.get<ModelRunSummary[]>('/research/runs', { params: { limit: 30, offset } })
+    historyRuns.value = reset ? data : [...historyRuns.value, ...data]
+    historyHasMore.value = data.length === 30
+  } finally { historyLoading.value = false }
+}
+async function viewRun(run: ModelRunSummary) {
+  try {
+    result.value = (await api.get<ReplayResult>(`/research/runs/${run.id}`)).data
+    activeMask.value = 'HT'
+  } catch (error: any) { ElMessage.error(error?.response?.data?.detail ?? '加载历史回放失败') }
+}
 async function run() {
   if (!form.target_issue) return ElMessage.warning('请先同步数据并选择历史期号')
   running.value = true
   try {
     result.value = (await api.post<ReplayResult>('/research/replay', { ...form, parameters: parameters.value, k_values: kValues })).data
     activeMask.value = 'HT'
+    await loadHistory()
   } catch (error: any) { ElMessage.error(error?.response?.data?.detail ?? '历史回放失败') }
   finally { running.value = false }
 }
 watch(() => form.game, loadIssues)
-onMounted(loadIssues)
+onMounted(async () => { await Promise.all([loadIssues(), loadHistory()]) })
 </script>
 
 <template>
@@ -55,7 +74,7 @@ onMounted(loadIssues)
     <template v-if="result">
       <section class="replay-hero">
         <div><span>目标期 {{ result.target_issue }} · {{ result.target_date }}</span><h2>{{ result.actual_four }}</h2><p>该期实际前四位</p></div>
-        <div class="replay-meta"><div><span>模型</span><strong>{{ modelName(result.model_name) }}</strong></div><div><span>训练范围</span><strong>{{ result.train_start_issue }} → {{ result.train_end_issue }}</strong></div><div><span>训练样本</span><strong>{{ result.train_size }} 期</strong></div></div>
+        <div class="replay-meta"><div><span>模型</span><strong>{{ modelName(result.model_name) }}</strong></div><div><span>训练范围</span><strong>{{ result.train_start_issue }} → {{ result.train_end_issue }}</strong></div><div><span>训练样本</span><strong>{{ result.train_size }} 期</strong></div><div><span>回放编号</span><strong>{{ result.run_id.slice(0, 8) }}</strong></div></div>
       </section>
       <el-alert :title="result.warning" type="warning" show-icon :closable="false" />
       <section class="surface-panel">
@@ -79,5 +98,19 @@ onMounted(loadIssues)
       </section>
     </template>
     <section v-else class="empty-research"><el-icon><Clock /></el-icon><h3>尚未运行历史回放</h3><p>这里只允许选择已经存在于数据库中的开奖期号，不提供未来期榜单。</p></section>
+
+    <section class="surface-panel">
+      <div class="section-heading"><div><h2>历史回放</h2><p>按生成时间倒序；点一条可重新加载该次回放结果，刷新页面不再丢失</p></div></div>
+      <el-table v-loading="historyLoading" :data="historyRuns" stripe @row-click="viewRun">
+        <el-table-column prop="target_issue" label="目标期" width="110" />
+        <el-table-column label="彩种" width="90"><template #default="s">{{ gameName(s.row.game) }}</template></el-table-column>
+        <el-table-column label="模型" min-width="160"><template #default="s">{{ modelName(s.row.model_name) }}</template></el-table-column>
+        <el-table-column prop="train_size" label="训练期数" width="100" />
+        <el-table-column label="生成时间" min-width="170"><template #default="s">{{ dateTime(s.row.generated_at) }}</template></el-table-column>
+        <el-table-column label="操作" width="100"><template #default="s"><el-button size="small" @click.stop="viewRun(s.row)">查看</el-button></template></el-table-column>
+      </el-table>
+      <div v-if="historyHasMore" class="pagination-row"><el-button @click="loadHistory(false)">加载更多</el-button></div>
+      <el-empty v-if="!historyLoading && historyRuns.length === 0" description="暂无历史回放" />
+    </section>
   </div>
 </template>
