@@ -7,14 +7,40 @@ COMPOSE_FILE="$SCRIPT_DIR/docker-compose.server.yml"
 ENV_FILE="$PROJECT_ROOT/.env"
 DEFAULT_DOMAIN="${DEFAULT_APP_DOMAIN:-quant.930327.xyz}"
 RECONFIGURE="${RECONFIGURE:-0}"
+SKIP_PREFLIGHT="${SKIP_PREFLIGHT:-0}"
 
 log() { printf '\033[36m[4D] %s\033[0m\n' "$*"; }
 warn() { printf '\033[33m[WARN] %s\033[0m\n' "$*"; }
 fail() { printf '\033[31m[ERROR] %s\033[0m\n' "$*" >&2; exit 1; }
 
+usage() {
+  cat <<'EOF'
+Usage: bash deploy/server/install.sh [--reconfigure] [--skip-preflight]
+
+  --reconfigure    Re-ask deployment mode/domain/port even if .env exists
+                   (same as RECONFIGURE=1). Without it, an existing .env
+                   is kept and only the stack is rebuilt.
+  --skip-preflight Skip the pre-install checks (port, DNS, compose config).
+                   Same as SKIP_PREFLIGHT=1. Only use it if you know the
+                   checks are wrong for your server.
+EOF
+  exit 0
+}
+
+ORIG_ARGS=("$@")
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --reconfigure) RECONFIGURE=1 ;;
+    --skip-preflight) SKIP_PREFLIGHT=1 ;;
+    -h|--help) usage ;;
+    *) fail "Unknown argument: $1 (see --help)" ;;
+  esac
+  shift
+done
+
 if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
   command -v sudo >/dev/null 2>&1 || fail "Run this installer as root, or install sudo first."
-  exec sudo -E bash "$0" "$@"
+  exec sudo -E bash "$0" "${ORIG_ARGS[@]}"
 fi
 
 cd "$PROJECT_ROOT"
@@ -82,14 +108,38 @@ get_env() {
   awk -F= -v wanted="$key" '$1 == wanted {sub(/^[^=]*=/, ""); print; exit}' "$ENV_FILE"
 }
 
+# 脚本管理的键（按写入顺序）。重跑 install.sh 时只更新这些键，.env 里
+# 用户手工加的变量（如 SPORTTERY_HISTORY_URL）原样保留，不再被全量重写丢掉。
+MANAGED_ENV_KEYS=(
+  COMPOSE_PROJECT_NAME APP_ENV APP_DOMAIN DEPLOY_MODE
+  POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD DATABASE_URL
+  ADMIN_API_KEY ALLOWED_ORIGINS WEB_BIND_ADDRESS WEB_PORT
+  LOCAL_AUTO_AUTH VITE_API_BASE_URL CF_TUNNEL_TOKEN LOG_LEVEL
+  COLLECTOR_PAGE_SIZE COLLECTOR_PAGE_DELAY_SECONDS
+  COLLECTOR_TIMEOUT_SECONDS COLLECTOR_MAX_RETRIES
+  COLLECTOR_HARD_MAX_PAGES SCHEDULER_HOUR SCHEDULER_MINUTE
+  SCHEDULER_RECENT_PAGES WORKER_POLL_SECONDS WORKER_JOB_TYPES
+  COLLECTOR_STALE_RUNNING_TIMEOUT_SECONDS
+  BACKTEST_STALE_RUNNING_TIMEOUT_SECONDS
+  BACKTEST_COMMIT_EVERY BACKTEST_HARD_MAX_TARGETS
+)
+
 write_env() {
   local mode="$1" domain="$2" port="$3" tunnel_token="$4"
   local postgres_password admin_key bind_address origins
+  local worker_job_types collector_stale backtest_stale key line tmp_file
 
   postgres_password="$(get_env POSTGRES_PASSWORD)"
   admin_key="$(get_env ADMIN_API_KEY)"
   [[ -n "$postgres_password" ]] || postgres_password="$(openssl rand -hex 24)"
   [[ -n "$admin_key" ]] || admin_key="$(openssl rand -hex 32)"
+  # 僵尸回收阈值与 Worker 分工：用户调过就保留，只在缺失时写默认值。
+  worker_job_types="$(get_env WORKER_JOB_TYPES)"
+  [[ -n "$worker_job_types" ]] || worker_job_types="collector,backtest"
+  collector_stale="$(get_env COLLECTOR_STALE_RUNNING_TIMEOUT_SECONDS)"
+  [[ -n "$collector_stale" ]] || collector_stale="3600"
+  backtest_stale="$(get_env BACKTEST_STALE_RUNNING_TIMEOUT_SECONDS)"
+  [[ -n "$backtest_stale" ]] || backtest_stale="14400"
 
   if [[ "$mode" == "port" ]]; then
     bind_address="0.0.0.0"
@@ -99,38 +149,136 @@ write_env() {
     origins="https://${domain}"
   fi
 
+  declare -A new_values=(
+    [COMPOSE_PROJECT_NAME]="lottery4d"
+    [APP_ENV]="production"
+    [APP_DOMAIN]="${domain}"
+    [DEPLOY_MODE]="${mode}"
+    [POSTGRES_DB]="lottery_quant"
+    [POSTGRES_USER]="lottery"
+    [POSTGRES_PASSWORD]="${postgres_password}"
+    [DATABASE_URL]="postgresql+psycopg://lottery:${postgres_password}@db:5432/lottery_quant"
+    [ADMIN_API_KEY]="${admin_key}"
+    [ALLOWED_ORIGINS]="${origins}"
+    [WEB_BIND_ADDRESS]="${bind_address}"
+    [WEB_PORT]="${port}"
+    [LOCAL_AUTO_AUTH]="false"
+    [VITE_API_BASE_URL]="/api/v1"
+    [CF_TUNNEL_TOKEN]="${tunnel_token}"
+    [LOG_LEVEL]="INFO"
+    [COLLECTOR_PAGE_SIZE]="100"
+    [COLLECTOR_PAGE_DELAY_SECONDS]="0.8"
+    [COLLECTOR_TIMEOUT_SECONDS]="30"
+    [COLLECTOR_MAX_RETRIES]="5"
+    [COLLECTOR_HARD_MAX_PAGES]="1000"
+    [SCHEDULER_HOUR]="10"
+    [SCHEDULER_MINUTE]="0"
+    [SCHEDULER_RECENT_PAGES]="3"
+    [WORKER_POLL_SECONDS]="2"
+    [WORKER_JOB_TYPES]="${worker_job_types}"
+    [COLLECTOR_STALE_RUNNING_TIMEOUT_SECONDS]="${collector_stale}"
+    [BACKTEST_STALE_RUNNING_TIMEOUT_SECONDS]="${backtest_stale}"
+    [BACKTEST_COMMIT_EVERY]="20"
+    [BACKTEST_HARD_MAX_TARGETS]="20000"
+  )
+
   umask 077
-  cat > "$ENV_FILE.tmp" <<EOF
-COMPOSE_PROJECT_NAME=lottery4d
-APP_ENV=production
-APP_DOMAIN=${domain}
-DEPLOY_MODE=${mode}
-POSTGRES_DB=lottery_quant
-POSTGRES_USER=lottery
-POSTGRES_PASSWORD=${postgres_password}
-DATABASE_URL=postgresql+psycopg://lottery:${postgres_password}@db:5432/lottery_quant
-ADMIN_API_KEY=${admin_key}
-ALLOWED_ORIGINS=${origins}
-WEB_BIND_ADDRESS=${bind_address}
-WEB_PORT=${port}
-LOCAL_AUTO_AUTH=false
-VITE_API_BASE_URL=/api/v1
-CF_TUNNEL_TOKEN=${tunnel_token}
-LOG_LEVEL=INFO
-COLLECTOR_PAGE_SIZE=100
-COLLECTOR_PAGE_DELAY_SECONDS=0.8
-COLLECTOR_TIMEOUT_SECONDS=30
-COLLECTOR_MAX_RETRIES=5
-COLLECTOR_HARD_MAX_PAGES=1000
-SCHEDULER_HOUR=10
-SCHEDULER_MINUTE=0
-SCHEDULER_RECENT_PAGES=3
-WORKER_POLL_SECONDS=2
-BACKTEST_COMMIT_EVERY=20
-BACKTEST_HARD_MAX_TARGETS=20000
-EOF
-  mv "$ENV_FILE.tmp" "$ENV_FILE"
+  tmp_file="$ENV_FILE.tmp"
+  if [[ -f "$ENV_FILE" ]]; then
+    # 合并写：逐行读现有 .env，管理的键替换为新值，其余行（含注释、空行、
+    # 用户手工加的变量）原样保留；缺失的管理键追加到文件末尾。
+    : > "$tmp_file"
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      key="${line%%=*}"
+      if [[ "$line" == *=* && -n "${new_values[$key]+set}" ]]; then
+        printf '%s=%s\n' "$key" "${new_values[$key]}" >> "$tmp_file"
+        unset "new_values[$key]"
+      else
+        printf '%s\n' "$line" >> "$tmp_file"
+      fi
+    done < "$ENV_FILE"
+    for key in "${MANAGED_ENV_KEYS[@]}"; do
+      if [[ -n "${new_values[$key]+set}" ]]; then
+        printf '%s=%s\n' "$key" "${new_values[$key]}" >> "$tmp_file"
+      fi
+    done
+  else
+    {
+      for key in "${MANAGED_ENV_KEYS[@]}"; do
+        printf '%s=%s\n' "$key" "${new_values[$key]}"
+      done
+    } > "$tmp_file"
+  fi
+  mv "$tmp_file" "$ENV_FILE"
   chmod 600 "$ENV_FILE"
+}
+
+port_in_use() {
+  # 端口占用检查：ss 优先、netstat 次之、无两者时回退读 /proc/net/tcp*。
+  local port="$1" hex
+  if command -v ss >/dev/null 2>&1; then
+    ss -ltnH "sport = :${port}" 2>/dev/null | grep -q .
+    return $?
+  fi
+  if command -v netstat >/dev/null 2>&1; then
+    netstat -ltn 2>/dev/null | grep -Eq ":${port}[[:space:]]"
+    return $?
+  fi
+  hex="$(printf '%04X' "$port")"
+  awk -v p="$hex" '$2 ~ ":"p"$" && $4 == "0A" {found=1} END {exit !found}' \
+    /proc/net/tcp /proc/net/tcp6 2>/dev/null
+}
+
+dns_resolves() {
+  getent hosts "$1" >/dev/null 2>&1
+}
+
+is_ipv4() {
+  [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
+}
+
+validate_required_env() {
+  # compose 文件已给 DATABASE_URL / POSTGRES_PASSWORD 与本地一致的默认值，
+  # 这里再硬校验一次：.env 里真缺了关键变量时在装之前就报错，而不是
+  # 等容器起来拿空连接串 / 空密码失败。Tunnel 模式没有合理默认 token，
+  # 缺失即报错（原先只在首次交互里校验，重跑复用旧 .env 时会漏掉）。
+  local mode
+  mode="$(get_env DEPLOY_MODE)"
+  [[ -n "$(get_env DATABASE_URL)" ]] || fail "DATABASE_URL is empty in .env; re-run with --reconfigure."
+  [[ -n "$(get_env POSTGRES_PASSWORD)" ]] || fail "POSTGRES_PASSWORD is empty in .env; re-run with --reconfigure."
+  if [[ "$mode" == "tunnel" ]]; then
+    [[ -n "$(get_env CF_TUNNEL_TOKEN)" ]] || fail "CF_TUNNEL_TOKEN is empty but DEPLOY_MODE=tunnel. Re-run with --reconfigure and paste a token, or switch to port mode."
+  fi
+}
+
+preflight_checks() {
+  # 装前检查：端口占用、域名 DNS、compose 校验。失败在构建/健康检查之前
+  # 就报出来，不等 6 分钟健康检查超时。SKIP_PREFLIGHT=1 可跳过。
+  local mode port domain
+  mode="$(get_env DEPLOY_MODE)"
+  port="$(get_env WEB_PORT)"
+  domain="$(get_env APP_DOMAIN)"
+  [[ -n "$port" ]] || port="8080"
+  log "Preflight checks: port ${port}, domain ${domain:-<none>}, mode ${mode:-port}..."
+  if port_in_use "$port"; then
+    fail "Port ${port} is already in use on this server (web binds ${port}). Stop the program using it first, or re-run with --reconfigure and pick another port."
+  fi
+  case "${mode:-port}" in
+    tunnel)
+      [[ -n "$domain" ]] || fail "APP_DOMAIN is empty in tunnel mode; re-run with --reconfigure."
+      dns_resolves "$domain" || fail "Domain ${domain} does not resolve yet. Create the Cloudflare Tunnel public hostname first, or re-run with --skip-preflight."
+      ;;
+    port)
+      if [[ -n "$domain" ]] && ! is_ipv4 "$domain"; then
+        dns_resolves "$domain" || fail "Hostname ${domain} does not resolve. Fix DNS first, or re-run with --skip-preflight."
+      fi
+      ;;
+    quick-tunnel) ;;
+    *) fail "DEPLOY_MODE in .env is invalid: $mode" ;;
+  esac
+  docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" config -q \
+    || fail "docker compose config failed; check .env and deploy/server/docker-compose.server.yml."
+  log "Preflight checks passed."
 }
 
 choose_configuration() {
@@ -253,7 +401,14 @@ ensure_swap
 if [[ ! -f "$ENV_FILE" || "$RECONFIGURE" == "1" ]]; then
   choose_configuration
 else
-  log "Existing .env found; preserving database password, admin key and deployment mode."
+  log "Existing .env found; preserving database password, admin key and deployment mode (re-run with --reconfigure to change them)."
+fi
+
+validate_required_env
+if [[ "$SKIP_PREFLIGHT" != "1" ]]; then
+  preflight_checks
+else
+  log "Skipping preflight checks (SKIP_PREFLIGHT=1)."
 fi
 
 start_stack

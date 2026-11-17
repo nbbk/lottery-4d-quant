@@ -15,6 +15,7 @@ build/
 .vite/
 *.log
 diagnostics/
+backups/
 .DS_Store
 .idea/
 .vscode/

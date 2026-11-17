@@ -1,0 +1,11 @@
+[Unit]
+Description=Run lottery-4d-quant database backup daily
+
+[Timer]
+# 每天 03:00 跑一次；服务器当时关机则开机后补跑一次。
+OnCalendar=03:00
+Persistent=true
+Unit=lottery4d-backup.service
+
+[Install]
+WantedBy=timers.target

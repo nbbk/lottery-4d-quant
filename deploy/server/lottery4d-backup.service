@@ -1,0 +1,10 @@
+[Unit]
+Description=lottery-4d-quant daily database backup
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# 以项目目录为工作目录；backup.sh 自己会 sudo 提权判断（root 直跑）。
+WorkingDirectory=/opt/lottery-4d-quant
+ExecStart=/bin/bash /opt/lottery-4d-quant/deploy/server/backup.sh

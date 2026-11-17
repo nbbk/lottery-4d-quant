@@ -56,6 +56,12 @@ $port = 0
 if (-not [int]::TryParse($portText, [ref]$port) -or $port -lt 1 -or $port -gt 65535) { throw 'SSH port is invalid.' }
 if ($domain -notmatch '^[A-Za-z0-9.-]+$') { throw 'Domain contains unsupported characters.' }
 
+# 服务器上已有 .env 时 install.sh 默认保留旧域名/旧模式；想换域名或换
+# 模式必须显式重配，否则新填的值会被静默忽略（以前这里没有入口）。
+$reconfigureAnswer = Read-Host 'Reconfigure domain/mode on the server even if it already has a .env? [y/N]'
+$reconfigureArgs = ''
+if ($reconfigureAnswer -match '^[Yy]') { $reconfigureArgs = ' --reconfigure' }
+
 $archive = Join-Path ([System.IO.Path]::GetTempPath()) ("lottery-4d-quant-{0}.tar.gz" -f [Guid]::NewGuid().ToString('N'))
 $remoteArchive = '/tmp/lottery-4d-quant-deploy.tar.gz'
 $remote = "${userName}@${hostName}"
@@ -90,7 +96,7 @@ if [ "`$(id -u)" -eq 0 ]; then SUDO=""; else SUDO="sudo"; fi
 `$SUDO rm -f $remoteArchive
 `$SUDO chmod +x /opt/lottery-4d-quant/deploy/server/*.sh
 cd /opt/lottery-4d-quant
-DEFAULT_APP_DOMAIN='$domain' `$SUDO -E bash deploy/server/install.sh
+DEFAULT_APP_DOMAIN='$domain' `$SUDO -E bash deploy/server/install.sh$reconfigureArgs
 "@
 
     Write-Host '[4D] Starting the remote installer...' -ForegroundColor Cyan
