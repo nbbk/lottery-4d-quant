@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.enums import CollectorMode, Game, RunStatus
 from app.models import CollectorRun, Draw, SourceSnapshot
+from app.services.stale_jobs import reclaim_stale_job_if_needed
 
 logger = logging.getLogger(__name__)
 
@@ -422,6 +423,10 @@ def process_collector_job(
     run = session.get(CollectorRun, run_id)
     if run is None:
         raise ValueError("Collector job not found")
+    # 僵尸任务先回收：RUNNING 但 started_at 已超时（Worker 已死）时，
+    # 在这里就地翻为 FAILED，下面按 FAILED 语义重跑；Worker 停了也能
+    # 靠界面点一次 run-now 救回来。未超时则保持原样、不抢跑。
+    reclaim_stale_job_if_needed(session, run, kind="collector")
     if run.status == RunStatus.SUCCEEDED.value:
         return run
     if run.status == RunStatus.RUNNING.value and not allow_running:

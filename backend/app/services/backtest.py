@@ -17,6 +17,7 @@ from app.quant.markets import actual_candidate, actual_rank, market_views, top_r
 from app.quant.metrics import MetricAccumulator
 from app.quant.models import build_distribution
 from app.quant.types import DrawVector
+from app.services.stale_jobs import reclaim_stale_job_if_needed
 
 logger = logging.getLogger(__name__)
 
@@ -129,11 +130,28 @@ def claim_next_backtest_job(session: Session) -> uuid.UUID | None:
     return job.id
 
 
-def process_backtest_job(session: Session, job_id: uuid.UUID) -> BacktestJob:
+def process_backtest_job(
+    session: Session, job_id: uuid.UUID, *, allow_running: bool = False
+) -> BacktestJob:
+    """执行一次回测任务（同步跑完）。
+
+    重跑语义（与采集 process_collector_job 对齐）：
+    - QUEUED：正常执行。
+    - FAILED：删旧结果、清 error/summary/进度后重新执行。
+    - SUCCEEDED：直接返回原记录，不静默重算。
+    - RUNNING：默认直接返回原记录（可能正被 Worker 执行，不抢跑）；
+      Worker 自己先 claim（置 RUNNING）再调本函数，因此 Worker 须传
+      allow_running=True。run-now 路由不传该参数。
+    - RUNNING 但 started_at 已超时：视为僵尸任务，先回收为 FAILED 再
+      按 FAILED 语义重跑（见 services/stale_jobs）。
+    """
     job = session.get(BacktestJob, job_id)
     if job is None:
         raise ValueError("Backtest job not found")
+    reclaim_stale_job_if_needed(session, job, kind="backtest")
     if job.status == RunStatus.SUCCEEDED.value:
+        return job
+    if job.status == RunStatus.RUNNING.value and not allow_running:
         return job
 
     job.status = RunStatus.RUNNING.value
