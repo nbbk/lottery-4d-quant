@@ -1,6 +1,6 @@
 /** Each output line combines only one varying digit, preserving the candidate set. */
 export function compactCodes(candidates: string[]): string {
-  const remaining = new Set(candidates.map((code) => code.toLowerCase()))
+  const remaining = new Set(candidates.map((code) => code.toUpperCase()))
   const lines: string[] = []
   while (remaining.size) {
     const groups = new Map<string, string[]>()
@@ -27,7 +27,7 @@ export function compactCodes(candidates: string[]): string {
     }
     const position = bestPattern.indexOf('*')
     const digits = best.map((code) => code[position]).sort().join('')
-    const headTail = /^[\d*]xx[\d*]$/.test(bestPattern)
+    const headTail = /^[\d*]XX[\d*]$/.test(bestPattern)
     lines.push(bestPattern.replace('*', headTail ? digits : `[${digits}]`))
     for (const code of best) remaining.delete(code)
   }
