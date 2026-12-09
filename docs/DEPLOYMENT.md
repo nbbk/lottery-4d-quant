@@ -75,9 +75,9 @@ SCHEDULER_MINUTE=0
 ### 备份、升级与回滚
 
 ```bash
-bash maintain.sh status
-bash maintain.sh backup
-bash maintain.sh logs
+sudo bash maintain.sh status
+sudo bash maintain.sh backup
+sudo bash maintain.sh logs
 ```
 
 升级前保留旧目录、镜像包和备份。先执行 `bash maintain.sh stop` 停止服务，再把新版解压到另一目录。复制旧目录的 `.env`、可选的 `settings.env` 及 `.installed-version` 到新版目录，执行 `bash install.sh --after-backup`。同一个 Docker 实例使用名为 `lottery4d_postgres_data` 的数据卷，所有版本共用它。

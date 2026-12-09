@@ -38,7 +38,7 @@ ensure_dependencies() {
         echo "Could not identify the $distro apt release." >&2
         return 1
       fi
-      if ! apt-cache show docker-ce >/dev/null 2>&1; then
+      if ! LC_ALL=C apt-cache policy docker-ce | grep -E '^[[:space:]]*Candidate: [0-9]' >/dev/null; then
         apt-get install -y --no-remove ca-certificates curl
         install -m 0755 -d /etc/apt/keyrings
         curl -fsSL "https://download.docker.com/linux/$distro/gpg" -o /etc/apt/keyrings/lottery4d-docker.asc

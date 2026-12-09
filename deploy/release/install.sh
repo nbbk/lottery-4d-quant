@@ -19,11 +19,14 @@ ensure_dependencies
 settings=()
 [[ ! -f settings.env ]] || settings=(--env-file settings.env)
 if [[ ! -f .env ]]; then
+  db_password="$(openssl rand -hex 24)"
+  admin_key="$(openssl rand -hex 32)"
   {
-    printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)"
-    printf 'ADMIN_API_KEY=%s\n' "$(openssl rand -hex 32)"
+    printf 'POSTGRES_PASSWORD=%s\n' "$db_password"
+    printf 'ADMIN_API_KEY=%s\n' "$admin_key"
   } > .env.pending
   mv .env.pending .env
+  unset db_password admin_key
 fi
 chmod 600 .env
 compose=(docker compose --env-file .env "${settings[@]}" -f compose.yml)
