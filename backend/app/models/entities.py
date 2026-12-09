@@ -51,6 +51,13 @@ class TimestampMixin:
     )
 
 
+class AppPreference(Base):
+    __tablename__ = "app_preferences"
+
+    name: Mapped[str] = mapped_column(String(32), primary_key=True)
+    value: Mapped[dict[str, Any]] = mapped_column(JSON(), nullable=False)
+
+
 class Draw(Base, TimestampMixin):
     __tablename__ = "draws"
     __table_args__ = (

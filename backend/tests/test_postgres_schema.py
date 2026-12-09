@@ -17,6 +17,7 @@ def test_all_tables_compile_for_postgresql() -> None:
         "backtest_jobs",
         "backtest_results",
         "source_health",
+        "app_preferences",
     }
 
     statements: list[str] = []

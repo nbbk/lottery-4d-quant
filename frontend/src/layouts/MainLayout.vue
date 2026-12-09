@@ -1,11 +1,24 @@
 <script setup lang="ts">
 import { Key } from '@element-plus/icons-vue'
-import { computed, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { getAdminKey, saveAdminKey } from '@/services/api'
+import { api, getAdminKey, saveAdminKey } from '@/services/api'
 
 const route = useRoute()
+const router = useRouter()
+const username = ref('')
+onMounted(async () => {
+  try { username.value = (await api.get('/admin/session')).data.username ?? '' }
+  catch { /* The page handles service availability. */ }
+})
+async function logout() {
+  try {
+    await api.post('/admin/logout')
+    saveAdminKey('')
+    await router.replace('/login')
+  } catch { ElMessage.error('退出失败，请重试。') }
+}
 const keyDialog = ref(false)
 const adminKey = ref(getAdminKey())
 const pageTitle = computed(() => String(route.meta.title ?? '研究平台'))
@@ -16,6 +29,7 @@ const navItems = [
   { path: '/backtests', label: '滚动回测', icon: 'TrendCharts' },
   { path: '/replay', label: '历史回放', icon: 'Clock' },
   { path: '/methodology', label: '方法与审计', icon: 'DocumentChecked' },
+  { path: '/settings', label: '管理设置', icon: 'Setting' },
 ]
 function storeKey() {
   saveAdminKey(adminKey.value)
@@ -47,7 +61,8 @@ function storeKey() {
         <div class="topbar-actions">
           <span class="system-state"><i></i>研究模式</span>
           <span v-if="localAutoAuth" class="system-state"><i></i>本机自动授权</span>
-          <el-button v-else :icon="Key" @click="keyDialog = true">API密钥</el-button>
+          <el-button v-if="username" @click="logout">退出登录 · {{ username }}</el-button>
+          <el-button v-else-if="!localAutoAuth" :icon="Key" @click="keyDialog = true">API密钥</el-button>
         </div>
       </header>
       <main class="page-content"><RouterView /></main>

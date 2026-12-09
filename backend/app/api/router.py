@@ -1,11 +1,13 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
-from app.api.routes import backtests, collectors, dashboard, draws, health, research
+from app.api.routes import backtests, collectors, dashboard, draws, health, preferences, research
+from app.api.deps import require_application_login
 
-api_router = APIRouter()
+api_router = APIRouter(dependencies=[Depends(require_application_login)])
 api_router.include_router(health.router)
 api_router.include_router(dashboard.router)
 api_router.include_router(draws.router)
 api_router.include_router(collectors.router)
 api_router.include_router(research.router)
 api_router.include_router(backtests.router)
+api_router.include_router(preferences.router)

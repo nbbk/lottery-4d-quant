@@ -46,7 +46,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
+from app.services.preferences import runtime_settings as settings
 from app.core.enums import Game
 from app.models import SourceHealth
 

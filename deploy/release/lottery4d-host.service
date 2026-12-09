@@ -1,0 +1,9 @@
+[Unit]
+Description=Handle Lottery4D web administration requests
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /var/lib/lottery4d-host/host.sh
+TimeoutStartSec=1800

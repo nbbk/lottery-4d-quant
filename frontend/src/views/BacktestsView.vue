@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import HelpPopover from '@/components/HelpPopover.vue'
+import { modelHelp, researchHelp } from '@/utils/help'
 import { VideoPlay } from '@element-plus/icons-vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -68,6 +70,15 @@ async function rerun(job: BacktestJob) {
   } catch (error: any) { ElMessage.error(error?.response?.data?.detail ?? '重跑失败，请稍后刷新查看状态') }
   finally { rerunning.value = false; await load() }
 }
+async function removeJob(job: BacktestJob) {
+  if (!window.confirm('删除该回测任务及其结果？历史开奖数据会保留。')) return
+  try {
+    await api.delete(`/backtests/${job.id}`)
+    if (detail.value?.id === job.id) detailOpen.value = false
+    await load()
+    ElMessage.success('回测任务已删除')
+  } catch (error: any) { ElMessage.error(error?.response?.data?.detail ?? '删除失败') }
+}
 async function loadResults() {
   if (!detail.value) return
   resultsLoading.value = true
@@ -106,13 +117,20 @@ onBeforeUnmount(() => timer && window.clearInterval(timer))
       <div class="section-heading"><div><h2>创建滚动样本外回测</h2><p>每个目标期只使用它之前的历史数据；Worker不会偷看当期结果</p></div></div>
       <el-form label-position="top" class="backtest-form">
         <el-form-item label="彩种"><el-select v-model="form.game"><el-option label="排列5" value="p5" /><el-option label="7星彩" value="qxc" /></el-select></el-form-item>
-        <el-form-item label="模型"><el-select v-model="form.model_name"><el-option label="均匀随机基准" value="uniform" /><el-option label="位置贝叶斯" value="bayesian_position" /><el-option label="指数衰减位置" value="decay_position" /><el-option label="两位联合贝叶斯" value="pairwise_bayesian" /></el-select></el-form-item>
-        <el-form-item label="最小训练期数"><el-input-number v-model="form.min_train_size" :min="30" :step="50" controls-position="right" /></el-form-item>
+        <el-form-item>
+          <template #label>模型 <HelpPopover :title="modelName(form.model_name)" :text="modelHelp[form.model_name] ?? ''" /></template>
+          <el-select v-model="form.model_name">
+            <el-option v-for="(text, name) in modelHelp" :key="name" :label="modelName(name)" :value="name">
+              <span>{{ modelName(name) }}</span><HelpPopover :title="modelName(name)" :text="text" />
+            </el-option>
+          </el-select>
+        </el-form-item>
+        <el-form-item><template #label>最小训练期数 <HelpPopover title="最小训练期数" :text="researchHelp.training" /></template><el-input-number v-model="form.min_train_size" :min="30" :step="50" controls-position="right" /></el-form-item>
         <el-form-item label="最多评估期数"><el-input-number v-model="form.max_targets" :min="10" :step="100" controls-position="right" /><small>先用 100 期试跑，留空使用系统上限</small></el-form-item>
         <el-form-item v-if="form.model_name !== 'uniform'" label="平滑 α"><el-input-number v-model="form.alpha" :min="0.01" :step="0.25" controls-position="right" /></el-form-item>
-        <el-form-item v-if="form.model_name !== 'uniform'" label="训练窗口"><el-input-number v-model="form.window" :min="0" :step="30" controls-position="right" /><small>0表示全部历史</small></el-form-item>
-        <el-form-item v-if="['decay_position','pairwise_bayesian'].includes(form.model_name)" label="半衰期"><el-input-number v-model="form.half_life" :min="1" :step="30" controls-position="right" /></el-form-item>
-        <el-form-item v-if="form.model_name === 'pairwise_bayesian'" label="联合权重"><el-input-number v-model="form.pair_weight" :min="0" :max="1" :step="0.05" controls-position="right" /></el-form-item>
+        <el-form-item v-if="form.model_name !== 'uniform'"><template #label>训练窗口 <HelpPopover title="训练窗口" :text="researchHelp.window" /></template><el-input-number v-model="form.window" :min="0" :step="30" controls-position="right" /><small>0表示全部历史</small></el-form-item>
+        <el-form-item v-if="['decay_position','pairwise_bayesian'].includes(form.model_name)"><template #label>半衰期 <HelpPopover title="半衰期" :text="researchHelp.halfLife" /></template><el-input-number v-model="form.half_life" :min="1" :step="30" controls-position="right" /></el-form-item>
+        <el-form-item v-if="form.model_name === 'pairwise_bayesian'"><template #label>联合权重 <HelpPopover title="联合权重" :text="researchHelp.pairWeight" /></template><el-input-number v-model="form.pair_weight" :min="0" :max="1" :step="0.05" controls-position="right" /></el-form-item>
         <el-form-item class="form-action"><el-button type="primary" :loading="creating" :icon="VideoPlay" @click="create">开始回测</el-button></el-form-item>
       </el-form>
     </section>
@@ -126,7 +144,10 @@ onBeforeUnmount(() => timer && window.clearInterval(timer))
         <el-table-column label="进度" min-width="180"><template #default="s"><el-progress v-if="s.row.progress_total" :percentage="Math.round(s.row.progress_current / s.row.progress_total * 100)" :stroke-width="7" /><span v-else>等待Worker</span></template></el-table-column>
         <el-table-column label="结论" min-width="300" show-overflow-tooltip><template #default="s">{{ s.row.summary?.conclusion ?? s.row.error_message ?? '—' }}</template></el-table-column>
         <el-table-column label="创建时间" min-width="170"><template #default="s">{{ dateTime(s.row.created_at) }}</template></el-table-column>
-        <el-table-column label="操作" width="100"><template #default="s"><el-button v-if="s.row.status === 'failed'" size="small" :loading="rerunning" @click.stop="rerun(s.row)">重跑</el-button></template></el-table-column>
+        <el-table-column label="操作" width="150"><template #default="s">
+          <el-button v-if="s.row.status === 'failed'" size="small" :loading="rerunning" @click.stop="rerun(s.row)">重跑</el-button>
+          <el-button v-if="['failed', 'succeeded'].includes(s.row.status)" size="small" type="danger" plain @click.stop="removeJob(s.row)">删除</el-button>
+        </template></el-table-column>
       </el-table>
       <div v-if="jobsHasMore" class="pagination-row"><el-button @click="loadMoreJobs">加载更多</el-button></div>
     </section>

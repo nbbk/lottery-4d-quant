@@ -17,7 +17,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
+from app.services.preferences import configured_for, effective_settings, runtime_settings as settings
 from app.core.enums import CollectorMode, Game, RunStatus
 from app.models import CollectorRun, Draw, SourceSnapshot
 from app.services.sources import (
@@ -676,13 +676,14 @@ def create_collector_job(
     max_pages: int,
     mode: CollectorMode | None = None,
 ) -> CollectorRun:
-    if not 1 <= max_pages <= settings.collector_hard_max_pages:
+    config = effective_settings(session)
+    if not 1 <= max_pages <= config.collector_hard_max_pages:
         raise ValueError(
-            f"max_pages must be between 1 and {settings.collector_hard_max_pages}"
+            f"max_pages must be between 1 and {config.collector_hard_max_pages}"
         )
     selected_mode = mode or (
         CollectorMode.FULL
-        if max_pages > settings.scheduler_recent_pages
+        if max_pages > config.scheduler_recent_pages
         else CollectorMode.RECENT
     )
     run = CollectorRun(
@@ -794,7 +795,8 @@ def process_collector_job(
 ) -> CollectorRun:
     with execution_lock(session, run_id, wait=allow_running) as acquired:
         if acquired:
-            return _process_collector_job(session, run_id, allow_running=allow_running)
+            with configured_for(session):
+                return _process_collector_job(session, run_id, allow_running=allow_running)
         run = session.get(CollectorRun, run_id)
         if run is None:
             raise ValueError("Collector job not found")

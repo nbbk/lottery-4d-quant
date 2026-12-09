@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from app.api.deps import DbSession, require_admin
 from app.core.config import settings
 from app.core.enums import RunStatus
-from sqlalchemy import update
+from sqlalchemy import delete, update
 from app.models import BacktestJob
 from app.schemas.common import (
     BacktestCreate,
@@ -37,6 +37,22 @@ def get_backtest(job_id: uuid.UUID, session: DbSession):
     if job is None:
         raise HTTPException(status_code=404, detail="job not found")
     return job
+
+
+@router.delete("/{job_id}", dependencies=[Depends(require_admin)])
+def delete_backtest(job_id: uuid.UUID, session: DbSession):
+    removed = session.scalar(
+        delete(BacktestJob).where(
+            BacktestJob.id == job_id,
+            BacktestJob.status.in_([RunStatus.SUCCEEDED.value, RunStatus.FAILED.value]),
+        ).returning(BacktestJob.id)
+    )
+    if removed is None:
+        if session.get(BacktestJob, job_id) is None:
+            raise HTTPException(404, "该回测任务不存在。")
+        raise HTTPException(409, "请等任务结束后再删除。")
+    session.commit()
+    return {"deleted": True}
 
 
 @router.get("/{job_id}/results", response_model=BacktestResultList)

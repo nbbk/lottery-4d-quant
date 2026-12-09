@@ -10,6 +10,8 @@ compose=(docker compose --env-file .env "${settings[@]}" -f compose.yml)
 case "${1:-}" in
   status) "${compose[@]}" ps -a ;;
   logs) "${compose[@]}" logs --tail=100 -f ;;
+  account) "${compose[@]}" exec api python -m app.admin_cli ;;
+  enable-host-admin) bash host.sh enable ;;
   disk)
     docker_root="$(docker info --format '{{.DockerRootDir}}')"
     volume_path="$(docker volume inspect --format '{{.Mountpoint}}' lottery4d_postgres_data)"
@@ -52,5 +54,5 @@ case "${1:-}" in
     mv -- "$partial" "$backup"
     printf '%s\n' "$backup"
     ;;
-  *) echo 'Usage: bash maintain.sh {status|logs|disk|check-disk|stop|backup}' >&2; exit 2 ;;
+  *) echo 'Usage: bash maintain.sh {status|logs|disk|check-disk|stop|backup|account|enable-host-admin}' >&2; exit 2 ;;
 esac

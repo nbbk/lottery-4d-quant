@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     portable_mode: bool = False
     demo_mode: bool = False
     queue_retries: bool = False
+    host_admin_enabled: bool = False
 
     sporttery_history_url: str = (
         "https://webapi.sporttery.cn/gateway/lottery/getHistoryPageListV1.qry"
@@ -70,6 +71,7 @@ class Settings(BaseSettings):
     collector_verify_history_days: int = Field(default=30, ge=0, le=365)
     collector_verify_history_limit: int = Field(default=200, ge=0, le=5000)
 
+    scheduler_enabled: bool = True
     scheduler_hour: int = Field(default=10, ge=0, le=23)
     scheduler_minute: int = Field(default=0, ge=0, le=59)
     scheduler_recent_pages: int = Field(default=3, ge=1, le=20)

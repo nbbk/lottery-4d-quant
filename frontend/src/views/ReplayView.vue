@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import HelpPopover from '@/components/HelpPopover.vue'
+import { modelHelp, researchHelp } from '@/utils/help'
 import { Search } from '@element-plus/icons-vue'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -62,11 +64,18 @@ onMounted(async () => { await Promise.all([loadIssues(), loadHistory()]) })
       <el-form label-position="top" class="replay-form">
         <el-form-item label="彩种"><el-select v-model="form.game"><el-option label="排列5" value="p5" /><el-option label="7星彩" value="qxc" /></el-select></el-form-item>
         <el-form-item label="目标历史期号"><el-select v-model="form.target_issue" filterable><el-option v-for="item in issues" :key="item.issue" :label="`${item.issue} · ${item.draw_date}`" :value="item.issue" /></el-select></el-form-item>
-        <el-form-item label="模型"><el-select v-model="form.model_name"><el-option label="均匀随机基准" value="uniform" /><el-option label="位置贝叶斯" value="bayesian_position" /><el-option label="指数衰减位置" value="decay_position" /><el-option label="两位联合贝叶斯" value="pairwise_bayesian" /></el-select></el-form-item>
-        <el-form-item label="最小训练期数"><el-input-number v-model="form.min_train_size" :min="30" :step="50" controls-position="right" /></el-form-item>
+        <el-form-item>
+          <template #label>模型 <HelpPopover :title="modelName(form.model_name)" :text="modelHelp[form.model_name] ?? ''" /></template>
+          <el-select v-model="form.model_name">
+            <el-option v-for="(text, name) in modelHelp" :key="name" :label="modelName(name)" :value="name">
+              <span>{{ modelName(name) }}</span><HelpPopover :title="modelName(name)" :text="text" />
+            </el-option>
+          </el-select>
+        </el-form-item>
+        <el-form-item><template #label>最小训练期数 <HelpPopover title="最小训练期数" :text="researchHelp.training" /></template><el-input-number v-model="form.min_train_size" :min="30" :step="50" controls-position="right" /></el-form-item>
         <el-form-item v-if="form.model_name !== 'uniform'" label="平滑 α"><el-input-number v-model="form.alpha" :min="0.01" :step="0.25" /></el-form-item>
-        <el-form-item v-if="form.model_name !== 'uniform'" label="训练窗口"><el-input-number v-model="form.window" :min="0" :step="30" /></el-form-item>
-        <el-form-item v-if="['decay_position','pairwise_bayesian'].includes(form.model_name)" label="半衰期"><el-input-number v-model="form.half_life" :min="1" :step="30" /></el-form-item>
+        <el-form-item v-if="form.model_name !== 'uniform'"><template #label>训练窗口 <HelpPopover title="训练窗口" :text="researchHelp.window" /></template><el-input-number v-model="form.window" :min="0" :step="30" /></el-form-item>
+        <el-form-item v-if="['decay_position','pairwise_bayesian'].includes(form.model_name)"><template #label>半衰期 <HelpPopover title="半衰期" :text="researchHelp.halfLife" /></template><el-input-number v-model="form.half_life" :min="1" :step="30" /></el-form-item>
         <el-form-item class="form-action"><el-button type="primary" :loading="running" :icon="Search" @click="run">运行历史回放</el-button></el-form-item>
       </el-form>
     </section>

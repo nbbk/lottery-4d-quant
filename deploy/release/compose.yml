@@ -17,6 +17,7 @@ x-backend: &backend
     APP_ENV: production
     APP_VERSION: ${LOTTERY_VERSION}
     QUEUE_RETRIES: "true"
+    HOST_ADMIN_ENABLED: ${HOST_ADMIN_ENABLED:-false}
     COLLECTOR_SOURCES: ${COLLECTOR_SOURCES:-sporttery,17500,500com,qxtool}
     ALLOWED_ORIGINS: ""
     SCHEDULER_HOUR: ${SCHEDULER_HOUR:-10}

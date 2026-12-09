@@ -138,6 +138,20 @@ jobs:
           bash install.sh
           curl --fail --silent --show-error http://127.0.0.1:8080/api/v1/health | jq -e '.database == "ok"'
           curl --fail --silent --show-error http://127.0.0.1:8080/backtests | grep '/assets/'
+          curl --fail --silent --show-error http://127.0.0.1:8080/login | grep '/assets/'
+          base=http://127.0.0.1:8080
+          key="$(sed -n 's/^ADMIN_API_KEY=//p' .env)"
+          cookie="$(mktemp)"
+          trap 'rm -f -- "$cookie"' EXIT
+          account='{"username":"release-check","password":"test-password-012345"}'
+          printf 'header = "X-Admin-Key: %s"\n' "$key" |
+            curl --config - -fsS -c "$cookie" -X PUT -H "Origin: $base" -H 'Content-Type: application/json' \
+              -d "$account" "$base/api/v1/admin/account" | jq -e '.username == "release-check"'
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/v1/dashboard/overview")" = 401
+          curl -fsS -b "$cookie" "$base/api/v1/dashboard/overview" | jq -e '.counts.p5 == 0'
+          curl -fsS -b "$cookie" -c "$cookie" -X POST -H "Origin: $base" "$base/api/v1/admin/logout" | jq -e '.ok'
+          test "$(curl -s -b "$cookie" -o /dev/null -w '%{http_code}' "$base/api/v1/dashboard/overview")" = 401
+          curl -fsS -c "$cookie" -H "Origin: $base" -H 'Content-Type: application/json' -d "$account" "$base/api/v1/admin/login" | jq -e '.username == "release-check"'
           dump="$(bash maintain.sh backup | tail -n1)"
           export LOTTERY_VERSION="$(cat VERSION)"
           mapfile -t services < <(docker compose ps -aq)

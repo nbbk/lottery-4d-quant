@@ -63,6 +63,14 @@ ssh -N -L 8080:127.0.0.1:8080 admin@server.example.com
 
 浏览器访问 [http://localhost:8080](http://localhost:8080)。需要同步或计算时，从服务器的 `.env` 读取 `ADMIN_API_KEY`，填到网页右上角。密钥等同于管理权限，关闭标签页后需要重新输入。
 
+用 `sudo LOTTERY_SETUP_ADMIN=1 bash install.sh` 可在安装结束时设置自定义用户名和密码。也可以安装后运行 `sudo bash maintain.sh account`，或在网页「管理设置」用原有 API 密钥创建账号。配置账号后，页面改用独立登录页，右上角提供退出按钮。修改账号或密码会注销旧会话。
+
+管理设置可以修改来源顺序、请求超时、尝试次数、定时同步、接口路径和第三方来源密钥。后台只显示密钥是否已配置。已有任务继续使用开始时的配置，新任务使用更新后的设置。
+
+在有 systemd 的 Linux 服务器上，可在设置登录账号后执行 `sudo bash maintain.sh enable-host-admin` 开启域名和更新功能。它只允许两类操作，绑定域名 HTTPS，以及将安装包更新到本仓库最新正式版。更新会先验证 SHA-256 并备份数据库，当前运行的版本与配置目录会保留供回滚。
+
+绑定域名前，DNS 的 A 记录应指向服务器，并允许公网访问 TCP 443。已有反向代理使用 443 时，在该代理里追加域名，反代到服务器的 `127.0.0.1:8080`。操作详情可用 `journalctl -u lottery4d-host.service` 查看。
+
 自定义端口和调度，复制 `settings.example` 为 `settings.env`，例如：
 
 ```dotenv

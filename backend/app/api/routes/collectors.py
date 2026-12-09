@@ -1,7 +1,7 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
 from app.api.deps import DbSession, require_admin
 from app.core.config import settings
@@ -15,12 +15,18 @@ from app.services.collector import (
     utcnow,
 )
 from app.services.sources import load_source_health, source_in_cooldown
+from app.services.preferences import configured_for, runtime_settings
 
 router = APIRouter(prefix="/collectors", tags=["collectors"])
 
 
 @router.get("/sources", response_model=list[SourceStatusOut])
 def list_sources(session: DbSession):
+    with configured_for(session):
+        return source_status(session)
+
+
+def source_status(session):
     """各采集源的健康状态（第 4 项）：顺序、开关、冷却、最近成功/失败。
 
     状态来自 source_health 表（Worker 与 API 两进程共见），没跑过
@@ -28,7 +34,7 @@ def list_sources(session: DbSession):
     """
     health = load_source_health(session)
     now = utcnow()
-    configured = settings.collector_sources_list
+    configured = runtime_settings.collector_sources_list
     out: list[SourceStatusOut] = []
     for name in configured:
         adapter_cls = SOURCE_REGISTRY.get(name)
@@ -97,6 +103,22 @@ def list_runs(
             .offset(offset)
         )
     )
+
+
+@router.delete("/runs/{run_id}", dependencies=[Depends(require_admin)])
+def delete_collector_run(run_id: uuid.UUID, session: DbSession):
+    removed = session.scalar(
+        delete(CollectorRun).where(
+            CollectorRun.id == run_id,
+            CollectorRun.status.in_([RunStatus.SUCCEEDED.value, RunStatus.FAILED.value]),
+        ).returning(CollectorRun.id)
+    )
+    if removed is None:
+        if session.get(CollectorRun, run_id) is None:
+            raise HTTPException(404, "该采集记录不存在。")
+        raise HTTPException(409, "请等任务结束后再删除。")
+    session.commit()
+    return {"deleted": True}
 
 
 @router.post(

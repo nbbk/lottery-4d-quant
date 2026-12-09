@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 import { api, type CollectorRun, type Draw } from '@/services/api'
 import { dateTime, gameName } from '@/utils/format'
 import StatusTag from '@/components/StatusTag.vue'
+import HelpPopover from '@/components/HelpPopover.vue'
 
 const game = ref<'p5' | 'qxc'>('p5')
 const loading = ref(false)
@@ -15,10 +16,23 @@ const rerunningId = ref<string | null>(null)
 const rows = ref<Draw[]>([])
 const runs = ref<CollectorRun[]>([])
 const runsHasMore = ref(false)
+const sourceStatus = ref<Array<{ name: string; status_detail: string; last_error: string | null }>>([])
 const pager = reactive({ page: 1, pageSize: 30, total: 0 })
 const issue = ref('')
 const syncMode = ref<'recent' | 'full'>('recent')
 let timer: number | undefined
+
+function sourceError(error: string | null) {
+  if (!error) return '—'
+  if (error.includes('All collector sources failed')) return '所有备用来源均未成功'
+  if (/timed out|Network is unreachable|Timeout/i.test(error)) return '连接超时或网络不可达'
+  return '采集失败'
+}
+
+async function loadSources() {
+  try { sourceStatus.value = (await api.get('/collectors/sources')).data }
+  catch { /* Task status is still available if source diagnostics fail. */ }
+}
 
 async function loadDraws() {
   loading.value = true
@@ -48,6 +62,14 @@ async function rerun(run: CollectorRun) {
   } catch (error: any) { ElMessage.error(error?.response?.data?.detail ?? '重跑失败，请稍后刷新查看状态') }
   finally { rerunningId.value = null; await loadRuns() }
 }
+async function removeRun(run: CollectorRun) {
+  if (!window.confirm('删除这条采集任务记录？已写入的开奖数据会保留。')) return
+  try {
+    await api.delete(`/collectors/runs/${run.id}`)
+    await loadRuns()
+    ElMessage.success('采集记录已删除')
+  } catch (error: any) { ElMessage.error(error?.response?.data?.detail ?? '删除失败') }
+}
 async function sync() {
   syncing.value = true
   try {
@@ -56,7 +78,7 @@ async function sync() {
       mode: syncMode.value,
       max_pages: syncMode.value === 'full' ? 500 : 3,
     })
-    ElMessage.success(`同步任务已创建：${data.id.slice(0, 8)}`)
+    ElMessage.success(`已加入同步队列：${data.id.slice(0, 8)}`)
     await loadRuns()
   } catch (error: any) { ElMessage.error(error?.response?.data?.detail ?? '同步任务创建失败') }
   finally { syncing.value = false }
@@ -96,7 +118,10 @@ async function exportCsv() {
   }
 }
 watch(game, () => { pager.page = 1; loadDraws() })
-onMounted(async () => { await Promise.all([loadDraws(), loadRuns()]); timer = window.setInterval(loadRuns, 4000) })
+onMounted(async () => {
+  await Promise.all([loadDraws(), loadRuns(), loadSources()])
+  timer = window.setInterval(() => { void loadRuns(); void loadSources() }, 4000)
+})
 onBeforeUnmount(() => timer && window.clearInterval(timer))
 </script>
 
@@ -141,7 +166,17 @@ onBeforeUnmount(() => timer && window.clearInterval(timer))
     </section>
 
     <section class="surface-panel">
-      <div class="section-heading"><div><h2>采集任务</h2><p>官方接口受WAF限制时自动重试，并在排列5候选接口间回退</p></div></div>
+      <div class="section-heading">
+        <div><h2>采集任务 <HelpPopover title="采集队列" text="等待中表示任务已提交。运行中可能正在请求来源、重试或者等待备用接口。失败后点击错误说明查看每个来源的结果。" /></h2></div>
+        <RouterLink to="/settings">配置数据源</RouterLink>
+      </div>
+      <p v-if="sourceStatus.length">
+        <span v-for="source in sourceStatus" :key="source.name">
+          {{ source.name }} · {{ source.status_detail }}
+          <HelpPopover v-if="source.last_error" :title="sourceError(source.last_error)" :text="source.last_error" />
+          &nbsp;
+        </span>
+      </p>
       <el-table :data="runs" stripe>
         <el-table-column label="彩种" width="90"><template #default="s">{{ gameName(s.row.game) }}</template></el-table-column>
         <el-table-column label="状态" width="100"><template #default="s"><StatusTag :status="s.row.status" /></template></el-table-column>
@@ -150,8 +185,14 @@ onBeforeUnmount(() => timer && window.clearInterval(timer))
         <el-table-column prop="rows_inserted" label="新增" width="90" />
         <el-table-column prop="rows_updated" label="更新" width="90" />
         <el-table-column label="开始时间" min-width="170"><template #default="s">{{ dateTime(s.row.started_at ?? s.row.created_at) }}</template></el-table-column>
-        <el-table-column prop="error_message" label="错误" min-width="220" show-overflow-tooltip />
-        <el-table-column label="操作" width="100"><template #default="s"><el-button v-if="s.row.status === 'failed'" size="small" :loading="rerunningId === s.row.id" @click="rerun(s.row)">重跑</el-button></template></el-table-column>
+        <el-table-column label="错误" min-width="200"><template #default="s">
+          {{ sourceError(s.row.error_message) }}
+          <HelpPopover v-if="s.row.error_message" title="失败详情" :text="s.row.error_message" />
+        </template></el-table-column>
+        <el-table-column label="操作" width="150"><template #default="s">
+          <el-button v-if="s.row.status === 'failed'" size="small" :loading="rerunningId === s.row.id" @click="rerun(s.row)">重跑</el-button>
+          <el-button v-if="['failed', 'succeeded'].includes(s.row.status)" size="small" type="danger" plain @click="removeRun(s.row)">删除</el-button>
+        </template></el-table-column>
       </el-table>
       <div v-if="runsHasMore" class="pagination-row"><el-button @click="loadMoreRuns">加载更多</el-button></div>
     </section>

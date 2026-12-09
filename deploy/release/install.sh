@@ -55,4 +55,7 @@ export LOTTERY_VERSION="$version"
 "${compose[@]}" up -d --wait --wait-timeout 180
 printf '%s\n' "$version" > .installed-version
 "${compose[@]}" port web 80
+if [[ "${LOTTERY_SETUP_ADMIN:-0}" == 1 ]]; then
+  "${compose[@]}" exec api python -m app.admin_cli
+fi
 echo 'Admin key: read ADMIN_API_KEY from .env on this server.'
