@@ -5,7 +5,12 @@ from fastapi import APIRouter, Response
 
 from app.api.deps import DbSession
 from app.core.enums import Game, ModelName
-from app.services.probability_summary import estimate_distribution, summarize_groups, summarize_probability
+from app.services.probability_summary import (
+    estimate_distribution,
+    model_recommendations,
+    summarize_groups,
+    summarize_probability,
+)
 
 router = APIRouter(prefix="/research", tags=["research"])
 
@@ -13,6 +18,11 @@ router = APIRouter(prefix="/research", tags=["research"])
 @router.get("/probability-summary")
 def probability_summary(session: DbSession, game: Game, model: ModelName):
     return summarize_probability(session, game, model)
+
+
+@router.get("/model-recommendations")
+def recommendation_summary(session: DbSession, game: Game):
+    return model_recommendations(session, game)
 
 
 @router.get("/probability-data.csv")

@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api, type MetricRow } from '@/services/api'
-import { maskName, modelName, percent } from '@/utils/format'
+import { gameName, maskName, modelName, percent } from '@/utils/format'
 import { modelHelp, researchHelp } from '@/utils/help'
 import HelpPopover from '@/components/HelpPopover.vue'
 
@@ -22,6 +22,16 @@ interface Summary {
   audit: null | { job_id: string; k: number; targets: number; start?: string; end?: string; metrics: MetricRow[] }
 }
 
+interface ModelRecommendations {
+  targets: number
+  min_draws?: number
+  start?: string
+  end?: string
+  rankings: Record<string, Record<number, Array<{ model: string; hits: number }>>>
+}
+
+const masks = ['HT', 'T123', 'T124', 'T134', 'T234', 'EXACT4']
+const groupSizes = [1, 3, 6, 9, 18, 36, 72]
 const filters = reactive({ game: 'qxc', model: 'bayesian_position' })
 const summary = ref<Summary | null>(null)
 const submitted = ref<typeof filters | null>(null)
@@ -35,6 +45,39 @@ const selectedRows = computed(() => selectedGroup.value?.ranking.slice(0, groupK
 const copyDialog = ref(false)
 const copyBuffer = ref('')
 const copyField = ref<HTMLTextAreaElement | null>(null)
+const modelReport = ref<ModelRecommendations | null>(null)
+const recommendationError = ref(false)
+
+const recommendation = computed(() => {
+  const report = modelReport.value
+  const models = report?.rankings[groupMask.value]?.[groupK.value]
+  if (!report?.targets || !models?.length) return null
+  const best = models[0].hits
+  const next = models.find(({ hits }) => hits < best)?.hits
+  const namesAt = (hits: number) => models
+    .filter((model) => model.hits === hits)
+    .map((model) => modelName(model.model))
+    .join('、')
+  return {
+    primary: best ? `${namesAt(best)}（${percent(best / report.targets, 1)}）` : '',
+    secondary: next ? `${namesAt(next)}（${percent(next / report.targets, 1)}）` : '',
+  }
+})
+
+watch(() => filters.game, async (game, _previous, onCleanup) => {
+  const request = new AbortController()
+  onCleanup(() => request.abort())
+  modelReport.value = null
+  recommendationError.value = false
+  try {
+    const { data } = await api.get<ModelRecommendations>('/research/model-recommendations', {
+      params: { game }, signal: request.signal,
+    })
+    if (!request.signal.aborted) modelReport.value = data
+  } catch {
+    if (!request.signal.aborted) recommendationError.value = true
+  }
+}, { immediate: true })
 
 async function copySelected() {
   const candidates = selectedRows.value.map((row) => row.candidate)
@@ -100,13 +143,37 @@ async function download(type: 'data' | 'groups') {
             </el-option>
           </el-select>
         </el-form-item>
+        <el-form-item label="定位方式">
+          <el-select v-model="groupMask" aria-label="候选空间">
+            <el-option v-for="mask in masks" :key="mask" :label="maskName(mask)" :value="mask" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="候选组数">
+          <el-select v-model="groupK" aria-label="候选组数">
+            <el-option v-for="k in groupSizes" :key="k" :label="`Top ${k}`" :value="k" />
+          </el-select>
+        </el-form-item>
       </el-form>
+      <div class="recommendation" role="status">
+        <strong>{{ gameName(filters.game) }} · {{ maskName(groupMask) }} · {{ groupK }} 组模型建议</strong>
+        <template v-if="recommendation">
+          <p v-if="recommendation.primary">
+            <b>优先</b> {{ recommendation.primary }}
+            <template v-if="recommendation.secondary"> · <b>其次</b> {{ recommendation.secondary }}</template>
+          </p>
+          <p v-else>四种模型在这档回测中均为 0 次命中。</p>
+          <p>{{ modelReport?.start }} 至 {{ modelReport?.end }} · 最近 {{ modelReport?.targets }} 期 · 默认参数逐期实测</p>
+        </template>
+        <p v-else-if="recommendationError">模型建议加载失败，请刷新页面重试。</p>
+        <p v-else-if="modelReport">至少需要 {{ modelReport.min_draws }} 期历史数据，请先同步或导入开奖数据。</p>
+        <p v-else>正在计算各模型的历史命中率…</p>
+      </div>
       <el-button type="primary" :loading="loading" @click="calculate">计算概率</el-button>
       <el-alert v-if="error" :title="error" type="warning" show-icon :closable="false" />
     </section>
     <template v-if="summary">
       <section class="surface-panel">
-        <h2>研究结论</h2>
+        <h2>研究结论 · {{ gameName(submitted?.game ?? '') }} · {{ modelName(submitted?.model ?? '') }}</h2>
         <p>数据截至 {{ summary.last_draw_date }}（第 {{ summary.last_issue }} 期），库中共有 {{ summary.draw_count }} 期。</p>
         <el-alert :title="summary.conclusion" type="info" show-icon :closable="false" />
         <p>若开奖独立且均匀，每个位置的每个数字为 {{ percent(summary.fair_position_probability, 0) }}，每个完整四位组合为 {{ percent(summary.fair_exact_probability, 2) }}。</p>
@@ -132,15 +199,7 @@ async function download(type: 'data' | 'groups') {
             <el-button @click="download('groups')">下载全部档位 CSV</el-button>
           </div>
         </div>
-        <div class="two-column">
-          <el-select v-model="groupMask" aria-label="候选空间">
-            <el-option v-for="group in summary.groups" :key="group.mask" :label="maskName(group.mask)" :value="group.mask" />
-          </el-select>
-          <el-select v-model="groupK" aria-label="候选组数">
-            <el-option v-for="level in selectedGroup?.levels" :key="level.k" :label="`Top ${level.k}`" :value="level.k" />
-          </el-select>
-        </div>
-        <p v-if="selectedLevel">这 {{ selectedLevel.k }} 组的模型概率合计 {{ percent(selectedLevel.model_mass, 3) }}，同覆盖量随机基准 {{ percent(selectedLevel.baseline, 3) }}。</p>
+        <p v-if="selectedLevel">{{ maskName(groupMask) }} · 这 {{ selectedLevel.k }} 组的模型概率合计 {{ percent(selectedLevel.model_mass, 3) }}，同覆盖量随机基准 {{ percent(selectedLevel.baseline, 3) }}。</p>
         <el-table :data="selectedRows" stripe>
           <el-table-column prop="rank" label="排名" />
           <el-table-column label="组码"><template #default="s"><span class="number-code">{{ s.row.candidate }}</span></template></el-table-column>
@@ -167,5 +226,7 @@ async function download(type: 'data' | 'groups') {
 <style scoped>
 .group-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .group-actions .el-button + .el-button { margin-left: 0; }
+.recommendation { margin-bottom: 16px; padding: 12px 16px; border: 1px solid #dce7ff; border-radius: 10px; background: #eef4ff; font-size: 14px; }
+.recommendation p { margin: 4px 0 0; color: #52617a; line-height: 1.6; }
 .copy-field { width: 100%; resize: vertical; font-family: monospace; }
 </style>

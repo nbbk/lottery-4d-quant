@@ -1,7 +1,10 @@
+from datetime import date, timedelta
+
 import numpy as np
 
-from app.core.enums import DEFAULT_K_VALUES, MARKET_SPACE_SIZE, MarketMask
-from app.services.probability_summary import summarize_groups
+from app.core.enums import DEFAULT_K_VALUES, MARKET_SPACE_SIZE, MarketMask, ModelName
+from app.quant.types import DrawVector
+from app.services.probability_summary import rank_models, summarize_groups
 
 
 def test_probability_groups_have_all_seven_nested_sizes() -> None:
@@ -20,3 +23,22 @@ def test_probability_groups_have_all_seven_nested_sizes() -> None:
     exact = next(group for group in groups if group["mask"] == "EXACT4")
     assert exact["ranking"][0]["candidate"] == "0000"
     assert exact["ranking"][-1]["candidate"] == "0071"
+
+
+def test_model_rankings_use_only_eligible_draws_and_keep_ties() -> None:
+    first = date(2025, 1, 1)
+    draws = tuple(
+        DrawVector(str(index), first + timedelta(days=index), (9, 9, 9, 9))
+        for index in range(200)
+    )
+    assert rank_models(draws[:-1])["targets"] == 0
+    result = rank_models(draws)
+    assert result["targets"] == 100
+    assert result["start"] == draws[100].draw_date.isoformat()
+    assert result["end"] == draws[-1].draw_date.isoformat()
+    assert set(result["rankings"]) == {mask.value for mask in MarketMask}
+    for levels in result["rankings"].values():
+        assert tuple(levels) == DEFAULT_K_VALUES
+        for models in levels.values():
+            assert {row["model"] for row in models} == {model.value for model in ModelName}
+            assert [row["hits"] for row in models] == [100, 100, 100, 0]

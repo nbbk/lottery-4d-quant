@@ -1,11 +1,21 @@
+from functools import lru_cache
+
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.enums import DEFAULT_K_VALUES, Game, ModelName, RunStatus
+from app.core.enums import DEFAULT_K_VALUES, Game, MarketMask, ModelName, RunStatus
 from app.models import BacktestJob
-from app.quant.markets import LABELS, baseline_probability, market_probabilities, top_ranked
-from app.quant.models import build_distribution
+from app.quant.markets import (
+    LABELS,
+    actual_rank,
+    baseline_probability,
+    market_probabilities,
+    market_views,
+    top_ranked,
+)
+from app.quant.models import build_distribution, walk_forward_distributions
+from app.quant.types import DrawVector
 from app.services.draws import load_draw_vectors
 
 
@@ -29,6 +39,44 @@ def summarize_groups(grid) -> list[dict]:
             ],
         })
     return groups
+
+
+def model_recommendations(session: Session, game: Game) -> dict:
+    return rank_models(tuple(load_draw_vectors(session, game)))
+
+
+@lru_cache(maxsize=4)
+def rank_models(draws: tuple[DrawVector, ...]) -> dict:
+    min_training = 100
+    min_targets = 100
+    targets = min(500, len(draws) - min_training)
+    if targets < min_targets:
+        return {"targets": 0, "min_draws": min_training + min_targets, "rankings": {}}
+
+    rankings = {mask.value: {k: [] for k in DEFAULT_K_VALUES} for mask in MarketMask}
+    indices = range(len(draws) - targets, len(draws))
+    for model in ModelName:
+        hits = {mask: [0] * len(DEFAULT_K_VALUES) for mask in MarketMask}
+        distributions = walk_forward_distributions(model, draws, indices, {})
+        for index, grid in zip(indices, distributions, strict=True):
+            for view in market_views(grid, draws[index].digits):
+                rank = actual_rank(view.values, view.actual_index)
+                for column, k in enumerate(DEFAULT_K_VALUES):
+                    hits[view.mask][column] += int(rank <= k)
+        for mask, counts in hits.items():
+            for k, count in zip(DEFAULT_K_VALUES, counts, strict=True):
+                rankings[mask.value][k].append({"model": model.value, "hits": count})
+
+    for group_sizes in rankings.values():
+        for models in group_sizes.values():
+            models.sort(key=lambda model: model["hits"], reverse=True)
+
+    return {
+        "targets": targets,
+        "start": draws[indices.start].draw_date.isoformat(),
+        "end": draws[-1].draw_date.isoformat(),
+        "rankings": rankings,
+    }
 
 
 def estimate_distribution(session: Session, game: Game, model: ModelName):
