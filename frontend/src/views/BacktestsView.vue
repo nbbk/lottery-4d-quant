@@ -2,7 +2,7 @@
 import HelpPopover from '@/components/HelpPopover.vue'
 import { modelHelp, researchHelp } from '@/utils/help'
 import { VideoPlay } from '@element-plus/icons-vue'
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api, type BacktestJob, type BacktestResult, type BacktestResultList, type MetricRow } from '@/services/api'
 import { dateTime, gameName, maskName, modelName, percent } from '@/utils/format'
@@ -42,7 +42,8 @@ const resultsLoading = ref(false)
 const resultsMask = ref('HT')
 const resultsK = ref(1)
 const resultsHasMore = computed(() => results.value.length < resultsTotal.value)
-const filteredResults = computed(() => results.value.filter((r) => r.mask === resultsMask.value && r.k === resultsK.value))
+const resultsJob = computed(() => detailOpen.value && detail.value?.status === 'succeeded' ? detail.value.id : null)
+let resultRequest: AbortController | undefined
 let timer: number | undefined
 const chartRows = computed<MetricRow[]>(() => detail.value?.summary?.metrics.filter((r) => r.mask === selectedMask.value) ?? [])
 const parameters = computed(() => {
@@ -79,15 +80,33 @@ async function removeJob(job: BacktestJob) {
     ElMessage.success('回测任务已删除')
   } catch (error: any) { ElMessage.error(error?.response?.data?.detail ?? '删除失败') }
 }
-async function loadResults() {
-  if (!detail.value) return
+async function loadResults(reset = false) {
+  if (reset) {
+    resultRequest?.abort()
+    results.value = []
+    resultsTotal.value = 0
+    resultsLoading.value = false
+  }
+  const jobId = resultsJob.value
+  if (!jobId || resultsLoading.value) return
+  const request = new AbortController()
+  resultRequest = request
   resultsLoading.value = true
   try {
-    const { data } = await api.get<BacktestResultList>(`/backtests/${detail.value.id}/results`, { params: { limit: 100, offset: results.value.length } })
+    const { data } = await api.get<BacktestResultList>(`/backtests/${jobId}/results`, {
+      signal: request.signal,
+      params: { limit: 50, offset: results.value.length, mask: resultsMask.value, k: resultsK.value, newest: true },
+    })
+    if (request.signal.aborted) return
     resultsTotal.value = data.total
     results.value = [...results.value, ...data.items]
-  } finally { resultsLoading.value = false }
+  } catch {
+    if (!request.signal.aborted) ElMessage.error('无法读取回测明细，请重试。')
+  } finally {
+    if (resultRequest === request) resultsLoading.value = false
+  }
 }
+watch([resultsJob, resultsMask, resultsK], () => { void loadResults(true) })
 async function create() {
   creating.value = true
   try {
@@ -105,7 +124,6 @@ function openDetail(job: BacktestJob) {
   resultsMask.value = 'HT'
   resultsK.value = job.k_values[0] ?? 1
   detailOpen.value = true
-  if (job.status === 'succeeded') void loadResults()
 }
 onMounted(async () => { await load(); timer = window.setInterval(load, 3000) })
 onBeforeUnmount(() => timer && window.clearInterval(timer))
@@ -159,6 +177,7 @@ onBeforeUnmount(() => timer && window.clearInterval(timer))
         <div><span>彩种</span><strong>{{ gameName(detail.game) }}</strong></div><div><span>模型</span><strong>{{ modelName(detail.model_name) }}</strong></div><div><span>状态</span><StatusTag :status="detail.status" /></div><div><span>评估期数</span><strong>{{ detail.summary?.evaluated_targets ?? detail.progress_total }}</strong></div>
       </div>
       <el-alert v-if="detail.summary" :title="detail.summary.conclusion" :type="detail.summary.confirmed_signal_count ? 'warning' : 'info'" show-icon :closable="false" />
+      <p v-if="detail.summary?.target_start && detail.summary?.target_end">回测日期 {{ detail.summary.target_start }} 至 {{ detail.summary.target_end }} · 明细按最新期优先</p>
       <el-button v-if="detail.summary" @click="downloadSummary(detail)">导出汇总 JSON</el-button>
       <el-alert v-if="detail.status === 'failed'" :title="detail.error_message ?? '任务失败'" type="error" show-icon :closable="false" />
       <div v-if="detail.status === 'failed'" style="margin: 12px 0"><el-button type="primary" :loading="rerunning" @click="rerun(detail)">重跑该任务</el-button></div>
@@ -181,7 +200,8 @@ onBeforeUnmount(() => timer && window.clearInterval(timer))
       <template v-if="detail.status === 'succeeded'">
         <div class="section-heading"><div><h2>逐期结果</h2><p>已加载 {{ results.length }} / 共 {{ resultsTotal }} 条（全部 mask / K，筛选只影响当前显示）</p></div></div>
         <div class="mask-switch"><el-radio-group v-model="resultsMask" size="small"><el-radio-button v-for="mask in ['HT','T123','T124','T134','T234','EXACT4']" :key="mask" :value="mask">{{ mask }}</el-radio-button></el-radio-group><el-select v-model="resultsK" style="width: 110px"><el-option v-for="k in detail.k_values" :key="k" :label="`Top ${k}`" :value="k" /></el-select><span>{{ maskName(resultsMask) }}</span></div>
-        <el-table v-loading="resultsLoading" :data="filteredResults" stripe max-height="480">
+        <p>每行是一期开奖结果。实际排名 ≤ Top-K 就算覆盖。<HelpPopover title="怎样看逐期结果" :text="researchHelp.topK" /></p>
+        <el-table v-loading="resultsLoading" :data="results" stripe max-height="480">
           <el-table-column prop="target_issue" label="目标期" width="110" />
           <el-table-column prop="target_date" label="日期" width="120" />
           <el-table-column prop="market" label="市场" width="100" />
@@ -191,8 +211,8 @@ onBeforeUnmount(() => timer && window.clearInterval(timer))
           <el-table-column label="随机基准" width="110"><template #default="s">{{ percent(s.row.baseline_probability, 3) }}</template></el-table-column>
           <el-table-column label="选中概率质量" width="130"><template #default="s">{{ percent(s.row.selected_probability_mass, 3) }}</template></el-table-column>
         </el-table>
-        <div v-if="resultsHasMore" class="pagination-row"><el-button :loading="resultsLoading" @click="loadResults">加载更多逐期结果</el-button></div>
-        <el-empty v-if="!resultsLoading && filteredResults.length === 0" description="该 mask / K 下暂无逐期结果" />
+        <div v-if="resultsHasMore" class="pagination-row"><el-button :loading="resultsLoading" @click="loadResults()">加载更多逐期结果</el-button></div>
+        <el-empty v-if="!resultsLoading && results.length === 0" description="所选候选空间和 Top-K 暂无逐期结果" />
       </template>
       <el-empty v-if="!detail.summary && detail.status !== 'failed'" description="任务尚未完成" />
     </template>

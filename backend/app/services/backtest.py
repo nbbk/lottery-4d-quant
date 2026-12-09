@@ -87,22 +87,32 @@ def list_backtest_jobs(
 
 
 def list_backtest_results(
-    session: Session, job_id: uuid.UUID, limit: int = 100, offset: int = 0
+    session: Session, job_id: uuid.UUID, limit: int = 100, offset: int = 0,
+    *, mask: str | None = None, k: int | None = None, newest: bool = False,
 ) -> tuple[list[BacktestResult], int]:
+    filters = [BacktestResult.job_id == job_id]
+    if mask is not None:
+        filters.append(BacktestResult.mask == mask)
+    if k is not None:
+        filters.append(BacktestResult.k == k)
+    order = (
+        (BacktestResult.target_date.desc(), BacktestResult.target_issue.desc())
+        if newest else (BacktestResult.target_issue.asc(),)
+    )
     total = (
         session.scalar(
             select(func.count())
             .select_from(BacktestResult)
-            .where(BacktestResult.job_id == job_id)
+            .where(*filters)
         )
         or 0
     )
     items = list(
         session.scalars(
             select(BacktestResult)
-            .where(BacktestResult.job_id == job_id)
+            .where(*filters)
             .order_by(
-                BacktestResult.target_issue.asc(),
+                *order,
                 BacktestResult.market.asc(),
                 BacktestResult.mask.asc(),
                 BacktestResult.k.asc(),

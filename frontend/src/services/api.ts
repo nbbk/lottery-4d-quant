@@ -76,6 +76,8 @@ export interface BacktestJob {
   progress_current: number
   progress_total: number
   summary: null | {
+    target_start?: string
+    target_end?: string
     metrics: MetricRow[]
     conclusion: string
     evaluated_targets: number

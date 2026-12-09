@@ -27,6 +27,7 @@ const navItems = [
   { path: '/', label: '研究总览', icon: 'DataAnalysis' },
   { path: '/data', label: '数据中心', icon: 'Coin' },
   { path: '/backtests', label: '滚动回测', icon: 'TrendCharts' },
+  { path: '/probabilities', label: '下一期概率', icon: 'DataAnalysis' },
   { path: '/replay', label: '历史回放', icon: 'Clock' },
   { path: '/methodology', label: '方法与审计', icon: 'DocumentChecked' },
   { path: '/settings', label: '管理设置', icon: 'Setting' },

@@ -7,6 +7,7 @@ import ReplayView from '@/views/ReplayView.vue'
 import MethodologyView from '@/views/MethodologyView.vue'
 import AdminSettingsView from '@/views/AdminSettingsView.vue'
 import LoginView from '@/views/LoginView.vue'
+import ProbabilitySummaryView from '@/views/ProbabilitySummaryView.vue'
 import { api, getAdminKey } from '@/services/api'
 
 const router = createRouter({
@@ -20,6 +21,7 @@ const router = createRouter({
         { path: '', name: 'dashboard', component: DashboardView, meta: { title: '研究总览' } },
         { path: 'data', name: 'data', component: DataCenterView, meta: { title: '数据中心' } },
         { path: 'backtests', name: 'backtests', component: BacktestsView, meta: { title: '滚动回测' } },
+        { path: 'probabilities', name: 'probabilities', component: ProbabilitySummaryView, meta: { title: '下一期概率' } },
         { path: 'replay', name: 'replay', component: ReplayView, meta: { title: '历史回放' } },
         { path: 'methodology', name: 'methodology', component: MethodologyView, meta: { title: '方法与审计' } },
         { path: 'settings', name: 'settings', component: AdminSettingsView, meta: { title: '管理设置' } },

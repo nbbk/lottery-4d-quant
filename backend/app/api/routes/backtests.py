@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.api.deps import DbSession, require_admin
 from app.core.config import settings
-from app.core.enums import RunStatus
+from app.core.enums import MarketMask, RunStatus
 from sqlalchemy import delete, update
 from app.models import BacktestJob
 from app.schemas.common import (
@@ -61,11 +61,17 @@ def get_backtest_results(
     session: DbSession,
     limit: int = Query(default=100, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
+    mask: MarketMask | None = None,
+    k: int | None = Query(default=None, ge=1, le=10_000),
+    newest: bool = False,
 ):
     job = session.get(BacktestJob, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="job not found")
-    items, total = list_backtest_results(session, job_id, limit, offset)
+    items, total = list_backtest_results(
+        session, job_id, limit, offset,
+        mask=mask.value if mask else None, k=k, newest=newest,
+    )
     return {"items": items, "total": total, "limit": limit, "offset": offset}
 
 

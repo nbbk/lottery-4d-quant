@@ -55,16 +55,13 @@ def _actual_index(mask: MarketMask, digits: tuple[int, int, int, int]) -> int:
     raise ValueError(f"Unknown mask: {mask}")
 
 
-def market_views(
-    probability_grid: np.ndarray,
-    digits: tuple[int, int, int, int],
-) -> Iterable[MarketView]:
+def market_probabilities(probability_grid: np.ndarray) -> dict[MarketMask, np.ndarray]:
     if probability_grid.shape != (10, 10, 10, 10):
         raise ValueError("Expected a 10x10x10x10 probability grid")
     if not np.isclose(probability_grid.sum(), 1.0, atol=1e-10):
         raise ValueError("Probability grid must sum to one")
 
-    arrays = {
+    return {
         MarketMask.HT: probability_grid.sum(axis=(1, 2)).reshape(-1),
         MarketMask.T123: probability_grid.sum(axis=3).reshape(-1),
         MarketMask.T124: probability_grid.sum(axis=2).reshape(-1),
@@ -72,7 +69,12 @@ def market_views(
         MarketMask.T234: probability_grid.sum(axis=0).reshape(-1),
         MarketMask.EXACT4: probability_grid.reshape(-1),
     }
-    for mask, values in arrays.items():
+
+
+def market_views(
+    probability_grid: np.ndarray, digits: tuple[int, int, int, int],
+) -> Iterable[MarketView]:
+    for mask, values in market_probabilities(probability_grid).items():
         market = (
             "head_tail"
             if mask == MarketMask.HT
