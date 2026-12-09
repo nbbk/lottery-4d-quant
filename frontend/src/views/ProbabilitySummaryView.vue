@@ -5,6 +5,7 @@ import { api, type MetricRow } from '@/services/api'
 import { gameName, maskName, modelName, percent } from '@/utils/format'
 import { modelHelp, researchHelp } from '@/utils/help'
 import HelpPopover from '@/components/HelpPopover.vue'
+import { compactCodes } from '@/utils/compactCodes'
 
 interface Summary {
   last_issue: string
@@ -96,13 +97,13 @@ watch(() => filters.game, async (game, _previous, onCleanup) => {
   }
 }, { immediate: true })
 
-async function copySelected() {
+async function copySelected(compact = false) {
   const candidates = selectedRows.value.map((row) => row.candidate)
   if (!candidates.length) return
-  const text = candidates.join('\n')
+  const text = compact ? compactCodes(candidates) : candidates.join('\n')
   try {
     await navigator.clipboard.writeText(text)
-    ElMessage.success(`已复制 ${candidates.length} 组码`)
+    ElMessage.success(`已${compact ? '合并' : ''}复制 ${candidates.length} 组码`)
   } catch {
     // Some browsers block clipboard writes or serve the app over plain HTTP.
     copyBuffer.value = text
@@ -214,7 +215,8 @@ async function download(type: 'data' | 'groups') {
         <div class="section-heading">
           <h2>下一期 Top-K 组码 <HelpPopover title="组码怎么读" text="X 表示该位不限。各档从同一张概率榜截取，Top 3 包含 Top 1。若概率相同，组码按固定顺序显示，先后不代表优势。" /></h2>
           <div class="group-actions">
-            <el-button type="primary" :disabled="!selectedRows.length" @click="copySelected">复制当前 {{ groupK }} 组码</el-button>
+            <el-button type="primary" :disabled="!selectedRows.length" @click="copySelected()">复制当前 {{ groupK }} 组码</el-button>
+            <el-button :disabled="!selectedRows.length" @click="copySelected(true)">合并复制</el-button>
             <el-button @click="download('groups')">{{ summary.ensemble_history ? '下载综合榜全部档位 CSV' : '下载全部档位 CSV' }}</el-button>
           </div>
         </div>
