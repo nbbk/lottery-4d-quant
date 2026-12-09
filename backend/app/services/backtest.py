@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from hashlib import sha256
 from collections.abc import Sequence
 from datetime import date, datetime, timezone
 from typing import Any
@@ -177,8 +178,8 @@ def process_backtest_job(
                 f"需要超过 {job.min_train_size} 期数据，当前只有 {len(draws)} 期"
             )
         target_indices = list(range(job.min_train_size, len(draws)))
-        if job.max_targets is not None:
-            target_indices = target_indices[-job.max_targets :]
+        limit = job.max_targets or settings.backtest_hard_max_targets
+        target_indices = target_indices[-limit:]
         job.progress_total = len(target_indices)
         session.commit()
 
@@ -264,6 +265,16 @@ def process_backtest_job(
             else "未发现经多重检验校正后显著优于同覆盖量随机基准的信号。"
         )
         job.summary = {
+            "data_sha256": sha256(
+                "\n".join(
+                    f"{draw.game}|{draw.issue}|{draw.draw_date}|{draw.rule_version}|{draw.source_hash}"
+                    for draw in draws
+                ).encode("utf-8")
+            ).hexdigest(),
+            "app_version": settings.app_version,
+            "training_start": draws[0].draw_date.isoformat(),
+            "target_start": draws[target_indices[0]].draw_date.isoformat(),
+            "target_end": draws[target_indices[-1]].draw_date.isoformat(),
             "evaluated_targets": len(target_indices),
             "metric_count": len(metric_rows),
             "confirmed_signal_count": confirmed,

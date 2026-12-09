@@ -3,6 +3,9 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.api.deps import DbSession, require_admin
+from app.core.config import settings
+from app.core.enums import RunStatus
+from sqlalchemy import update
 from app.models import BacktestJob
 from app.schemas.common import (
     BacktestCreate,
@@ -80,4 +83,13 @@ def run_backtest_now(job_id: uuid.UUID, session: DbSession):
     job = session.get(BacktestJob, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="job not found")
+    if settings.portable_mode:
+        session.execute(
+            update(BacktestJob)
+            .where(BacktestJob.id == job_id, BacktestJob.status == RunStatus.FAILED.value)
+            .values(status=RunStatus.QUEUED.value, started_at=None, finished_at=None)
+        )
+        session.commit()
+        session.refresh(job)
+        return job
     return process_backtest_job(session, job_id)

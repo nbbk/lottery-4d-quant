@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     )
     allowed_origins: str = "http://localhost:5173,http://localhost:8080"
     admin_api_key: str = ""
+    portable_mode: bool = False
+    demo_mode: bool = False
 
     sporttery_history_url: str = (
         "https://webapi.sporttery.cn/gateway/lottery/getHistoryPageListV1.qry"

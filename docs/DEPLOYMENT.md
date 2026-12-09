@@ -1,0 +1,114 @@
+# 下载、部署与使用
+
+从 [GitHub Releases](https://github.com/nbbk/lottery-4d-quant/releases) 下载同一版本的压缩包和 `SHA256SUMS.txt`。
+
+| 我想做什么 | 下载 | 需要准备 |
+| --- | --- | --- |
+| 在自己的 Windows 电脑研究历史数据 | `Lottery4D-Windows-x64.zip` | Windows 10/11 x64 和可写的数据目录 |
+| 在已有服务器长期开启采集和回测 | `Lottery4D-Linux-x64.tar.gz` | Linux x64、Docker Engine、Compose v2、OpenSSL |
+| 在 Cloudflare 免费展示一份报告 | `Lottery4D-Cloudflare.zip` | 免费 Cloudflare 账户 |
+
+Windows 上运行 `Get-FileHash .\Lottery4D-Windows-x64.zip -Algorithm SHA256`。Linux 上把校验文件放在下载目录，运行 `sha256sum --ignore-missing -c SHA256SUMS.txt`。
+
+## 1. Windows 便携版
+
+1. 完整解压，保留 `Lottery4D.exe` 和同目录的 `_internal`。建议解压到 E 盘可写目录，如 `E:\Apps\Lottery4D`。
+2. 双击 `Lottery4D.exe`。浏览器自动打开研究后台，启动窗口在使用期间保持开启。
+3. 数据默认保存在程序目录的 `data`。可以在 PowerShell 指定独立的数据目录。
+
+双击 `DEMO.cmd` 可使用离线合成数据先体验回放和回测。示例库保存在 `data/demo`，正式版启动后使用独立的真实数据库。
+
+```powershell
+.\Lottery4D.exe --data-dir 'E:\CodexProjectData\lottery-4d-quant\personal'
+```
+
+启动器选择可用的本机端口。只有启动器打开的浏览器地址会建立写入会话。关闭程序前，在控制台按 Ctrl+C。重启后，被中断的任务会显示为失败，可在页面重试。
+
+升级时先关闭旧程序，然后解压新版到另一目录，并让新版继续使用原 `--data-dir`。默认数据目录用户可把整个 `data` 目录复制到新版目录。安装升级前先备份。
+
+```powershell
+.\Lottery4D.exe --backup --data-dir 'E:\CodexProjectData\lottery-4d-quant\personal'
+```
+
+备份位于数据目录的 `backups`。恢复时先退出程序，创建一个空目录，将选定备份复制为该目录的 `research.sqlite3`，再用 `--data-dir` 指向该目录运行。回滚时使用旧程序和升级前的备份目录。
+
+## 2. Linux 容器版
+
+按 [Docker 官方安装文档](https://docs.docker.com/engine/install/) 安装 Docker Engine 和 Docker Compose v2。使用单独目录保存部署文件。
+
+```bash
+mkdir lottery4d
+tar -xzf Lottery4D-Linux-x64.tar.gz -C lottery4d
+cd lottery4d
+bash install.sh
+```
+
+安装脚本加载包内镜像、生成随机凭据、迁移数据库并等待健康检查。默认端口只绑定服务器本机。在自己电脑通过 SSH 访问远端服务器示例如下，将地址和登录用户换成实际值。
+
+```bash
+ssh -N -L 8080:127.0.0.1:8080 admin@server.example.com
+```
+
+浏览器访问 [http://localhost:8080](http://localhost:8080)。需要同步或计算时，从服务器的 `.env` 读取 `ADMIN_API_KEY`，填到网页右上角。该密钥等同于管理权限。
+
+自定义端口和调度，复制 `settings.example` 为 `settings.env`，例如：
+
+```dotenv
+WEB_PORT=9080
+COLLECTOR_SOURCES=sporttery,17500,500com,qxtool
+SCHEDULER_HOUR=10
+SCHEDULER_MINUTE=0
+```
+
+调度使用北京时间。需要长期公网访问时，配置 Cloudflare Tunnel 和 Access 登录策略，源站填 `http://127.0.0.1:9080`（端口以你的配置为准）。隧道进程需运行在 Docker 宿主机。先完成身份策略再分享地址。使用已有域名和服务器，避免额外开通付费服务。[Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/) · [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/)
+
+### 备份、升级与回滚
+
+```bash
+bash maintain.sh status
+bash maintain.sh backup
+bash maintain.sh logs
+```
+
+升级前保留旧目录、镜像包和备份。先执行 `bash maintain.sh stop` 停止服务，再把新版解压到另一目录。复制旧目录的 `.env`、可选的 `settings.env` 及 `.installed-version` 到新版目录，执行 `bash install.sh --after-backup`。同一个 Docker 实例使用名为 `lottery4d_postgres_data` 的数据卷，所有版本共用它。
+
+备份恢复先验证到独立数据库。以下从当前部署目录运行，选择实际生成的备份文件。
+
+```bash
+export LOTTERY_VERSION="$(cat .installed-version)"
+docker compose exec -T db createdb -U lottery lottery_restore_check
+docker compose exec -T db pg_restore -U lottery --exit-on-error \
+  -d lottery_restore_check < backups/实际备份文件.dump
+docker compose exec -T db psql -U lottery -d lottery_restore_check \
+  -c 'select version_num from alembic_version; select count(*) from draws;'
+```
+
+需要回滚且新版迁移已执行时，先对当前库另做备份，再停机，从升级前备份恢复。恢复先用于独立的 Docker 实例或新数据卷，由管理员验证后再切换。
+
+## 3. Cloudflare 报告展示
+
+1. 打开 [Cloudflare 控制台](https://dash.cloudflare.com/) 的 **Workers & Pages**。
+2. 选择创建 Pages 项目并直接上传 `Lottery4D-Cloudflare.zip`。该包默认展示明确标识的合成示例。
+3. 部署后打开控制台分配的 `*.pages.dev` 地址。需要更新时，向同一项目上传新的压缩包。这里托管的是只读报告，在线查询、采集和回测使用上面的服务器部署方式。
+
+[Cloudflare Pages 直接上传](https://developers.cloudflare.com/pages/get-started/direct-upload/) · [Pages 限额](https://developers.cloudflare.com/pages/platform/limits/)
+
+自行发布某次回测的汇总时，可在回测详情里导出 JSON。在仓库根目录运行下方命令，再将 `report-dist` 的内容压成 ZIP 上传。
+
+```bash
+python deploy/cloudflare/build.py --output report-dist --summary summary.json \
+  --data-date 2026-12-09 --version v0.2.0
+```
+
+## 4. 常用研究流程
+
+1. **数据中心**。先同步所选彩种的历史数据。增量用于日常更新，全量用于首次建库。查看最近任务状态和失败原因。[中国体彩网](https://www.lottery.gov.cn/) · [数据源和备用接口](https://github.com/nbbk/lottery-4d-quant/blob/main/docs/DATA_SOURCES.md)
+2. **历史回放**。选择已有开奖的期号，查看训练区间、真实排名和 Top-K 覆盖。
+3. **滚动回测**。先选 500 期作为最小训练期数，运行 100 个目标期。比较实际覆盖、同覆盖量随机基准、样本量和多重检验结果。出现候选信号时，用独立样本复验。[回测方法](https://github.com/nbbk/lottery-4d-quant/blob/main/docs/METHODOLOGY.md)
+4. **查看任务**。采集和回测在后台执行。页面可关闭，程序窗口或服务器保持运行。失败任务可重试。
+
+## 5. 维护者发布
+
+日常提交或 PR 运行 [CI](https://github.com/nbbk/lottery-4d-quant/actions/workflows/ci.yml)。正式发版在通过 CI 的提交创建 `vX.Y.Z` 标签并推送。 [发布工作流](https://github.com/nbbk/lottery-4d-quant/actions/workflows/release.yml) 使用标准 GitHub Runner，构建三个包并执行启动检查。全部成功后自动建立 Release。手动运行同一工作流可以预验，产物保留一天。
+
+如果曾经单独创建同名 Release，先检查旧版本和已有资产。升级版本号后重新发布可以保留原有下载。 [GitHub Actions 费用说明](https://docs.github.com/en/actions/concepts/billing-and-usage)

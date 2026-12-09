@@ -4,10 +4,28 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api, type BacktestJob, type BacktestResult, type BacktestResultList, type MetricRow } from '@/services/api'
 import { dateTime, gameName, maskName, modelName, percent } from '@/utils/format'
+
+function downloadSummary(job: BacktestJob) {
+  if (!job.summary) return
+  const file = new Blob([JSON.stringify({
+    ...job.summary,
+    game: job.game,
+    model_name: job.model_name,
+    parameters: job.parameters,
+    k_values: job.k_values,
+    min_train_size: job.min_train_size,
+  }, null, 2)], { type: 'application/json' })
+  const url = URL.createObjectURL(file)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `backtest-${job.id}.json`
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
 import StatusTag from '@/components/StatusTag.vue'
 import LiftChart from '@/components/LiftChart.vue'
 
-const form = reactive({ game: 'p5', model_name: 'bayesian_position', min_train_size: 500, max_targets: 1000 as number | undefined, alpha: 1, window: 0, half_life: 120, pair_alpha: 2, pair_weight: 0.2 })
+const form = reactive({ game: 'p5', model_name: 'bayesian_position', min_train_size: 500, max_targets: 100 as number | undefined, alpha: 1, window: 0, half_life: 120, pair_alpha: 2, pair_weight: 0.2 })
 const jobs = ref<BacktestJob[]>([])
 const jobsLimit = 50
 const jobsHasMore = ref(false)
@@ -90,7 +108,7 @@ onBeforeUnmount(() => timer && window.clearInterval(timer))
         <el-form-item label="彩种"><el-select v-model="form.game"><el-option label="排列5" value="p5" /><el-option label="7星彩" value="qxc" /></el-select></el-form-item>
         <el-form-item label="模型"><el-select v-model="form.model_name"><el-option label="均匀随机基准" value="uniform" /><el-option label="位置贝叶斯" value="bayesian_position" /><el-option label="指数衰减位置" value="decay_position" /><el-option label="两位联合贝叶斯" value="pairwise_bayesian" /></el-select></el-form-item>
         <el-form-item label="最小训练期数"><el-input-number v-model="form.min_train_size" :min="30" :step="50" controls-position="right" /></el-form-item>
-        <el-form-item label="最多评估期数"><el-input-number v-model="form.max_targets" :min="10" :step="100" controls-position="right" /><small>先用1000期快速验证，留空则跑全部</small></el-form-item>
+        <el-form-item label="最多评估期数"><el-input-number v-model="form.max_targets" :min="10" :step="100" controls-position="right" /><small>先用 100 期试跑，留空使用系统上限</small></el-form-item>
         <el-form-item v-if="form.model_name !== 'uniform'" label="平滑 α"><el-input-number v-model="form.alpha" :min="0.01" :step="0.25" controls-position="right" /></el-form-item>
         <el-form-item v-if="form.model_name !== 'uniform'" label="训练窗口"><el-input-number v-model="form.window" :min="0" :step="30" controls-position="right" /><small>0表示全部历史</small></el-form-item>
         <el-form-item v-if="['decay_position','pairwise_bayesian'].includes(form.model_name)" label="半衰期"><el-input-number v-model="form.half_life" :min="1" :step="30" controls-position="right" /></el-form-item>
@@ -120,6 +138,7 @@ onBeforeUnmount(() => timer && window.clearInterval(timer))
         <div><span>彩种</span><strong>{{ gameName(detail.game) }}</strong></div><div><span>模型</span><strong>{{ modelName(detail.model_name) }}</strong></div><div><span>状态</span><StatusTag :status="detail.status" /></div><div><span>评估期数</span><strong>{{ detail.summary?.evaluated_targets ?? detail.progress_total }}</strong></div>
       </div>
       <el-alert v-if="detail.summary" :title="detail.summary.conclusion" :type="detail.summary.confirmed_signal_count ? 'warning' : 'info'" show-icon :closable="false" />
+      <el-button v-if="detail.summary" @click="downloadSummary(detail)">导出汇总 JSON</el-button>
       <el-alert v-if="detail.status === 'failed'" :title="detail.error_message ?? '任务失败'" type="error" show-icon :closable="false" />
       <div v-if="detail.status === 'failed'" style="margin: 12px 0"><el-button type="primary" :loading="rerunning" @click="rerun(detail)">重跑该任务</el-button></div>
       <template v-if="detail.summary">

@@ -67,6 +67,8 @@ def is_stale(
     reference = started_at or created_at
     if reference is None:
         return False
+    if reference.tzinfo is None:
+        reference = reference.replace(tzinfo=timezone.utc)
     return reference < now - timedelta(seconds=timeout)
 
 
@@ -92,6 +94,8 @@ def reclaim_stale_running_jobs(
     """
     current = now or utcnow()
     counts: dict[str, int] = {"collector": 0, "backtest": 0}
+    if settings.portable_mode:
+        return counts
     for kind in ("collector", "backtest"):
         kind_literal: JobKind = kind  # type: ignore[assignment]
         model = _MODEL[kind_literal]
@@ -141,6 +145,8 @@ def reclaim_stale_job_if_needed(
     提交（process_* 入口随后就会 commit）；未超时时什么都不做。
     """
     current = now or utcnow()
+    if settings.portable_mode:
+        return False
     model = _MODEL[kind]
     locked = session.scalar(
         select(model)

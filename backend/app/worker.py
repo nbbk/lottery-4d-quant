@@ -19,7 +19,7 @@ def stop(*_: object) -> None:
     running = False
 
 
-def main() -> None:
+def main(*, handle_signals: bool = True) -> None:
     """单线程串行 Worker：每轮先回收僵尸任务，再按类型顺序认领执行。
 
     串行问题（评估结论，见 docs/OPERATIONS.md“Worker 与僵尸任务”一节）：
@@ -32,8 +32,9 @@ def main() -> None:
     会引入线程间 session/信号处理与优雅停机的复杂度，收益与“多起
     一个容器”（compose 已支持 --scale worker=2）相同，风险更高。
     """
-    signal.signal(signal.SIGTERM, stop)
-    signal.signal(signal.SIGINT, stop)
+    if handle_signals:
+        signal.signal(signal.SIGTERM, stop)
+        signal.signal(signal.SIGINT, stop)
     factory = get_session_factory()
     job_types = settings.worker_job_types_list
     logger.info("worker started (job_types=%s)", ",".join(job_types) or "none")

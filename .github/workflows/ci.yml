@@ -54,7 +54,7 @@ jobs:
       - name: Apply migrations
         run: alembic upgrade head
       - name: Verify migration head
-        run: test "$(alembic current | awk '{print $1}')" = "20260903_0001"
+        run: alembic check
       - name: Test
         run: pytest -q
 
@@ -70,7 +70,7 @@ jobs:
         with:
           node-version: "22"
       - name: Install frontend
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
       - name: Type-check and build
         run: npm run build
 

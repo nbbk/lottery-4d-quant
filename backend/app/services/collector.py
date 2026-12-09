@@ -13,7 +13,8 @@ from typing import Any
 
 import httpx
 from sqlalchemy import select, update
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -748,9 +749,10 @@ def _persist_page(
         for draw in page.draws
     ]
     if records:
+        insert = sqlite_insert if session.get_bind().dialect.name == "sqlite" else pg_insert
         statement = insert(Draw).values(records)
         statement = statement.on_conflict_do_update(
-            constraint="uq_draws_game_issue",
+            index_elements=[Draw.game, Draw.issue],
             set_={
                 "draw_date": statement.excluded.draw_date,
                 "full_result": statement.excluded.full_result,

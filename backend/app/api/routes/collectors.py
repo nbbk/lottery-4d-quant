@@ -1,10 +1,11 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.api.deps import DbSession, require_admin
 from app.core.config import settings
+from app.core.enums import RunStatus
 from app.models import CollectorRun, SourceHealth
 from app.schemas.common import CollectorRunOut, CollectRequest, SourceStatusOut
 from app.services.collector import (
@@ -105,6 +106,8 @@ def list_runs(
     dependencies=[Depends(require_admin)],
 )
 def sync_official_history(payload: CollectRequest, session: DbSession):
+    if settings.demo_mode:
+        raise HTTPException(409, "示例模式不采集真实数据，请重启正式模式后同步。")
     try:
         return create_collector_job(
             session,
@@ -125,4 +128,13 @@ def run_now(run_id: uuid.UUID, session: DbSession):
     run = session.get(CollectorRun, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="collector job not found")
+    if settings.portable_mode:
+        session.execute(
+            update(CollectorRun)
+            .where(CollectorRun.id == run_id, CollectorRun.status == RunStatus.FAILED.value)
+            .values(status=RunStatus.QUEUED.value, started_at=None, finished_at=None)
+        )
+        session.commit()
+        session.refresh(run)
+        return run
     return process_collector_job(session, run_id)

@@ -997,7 +997,11 @@ def source_in_cooldown(row: SourceHealth | None, now: datetime) -> bool:
     return (
         row is not None
         and row.cooldown_until is not None
-        and row.cooldown_until > now
+        and (
+            row.cooldown_until
+            if row.cooldown_until.tzinfo is not None
+            else row.cooldown_until.replace(tzinfo=UTC)
+        ) > now
     )
 
 

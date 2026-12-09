@@ -29,7 +29,7 @@ _MARKET_CHECK = "market IN ('head_tail', 'triple', 'exact4')"
 def upgrade() -> None:
     op.create_table(
         "draws",
-        sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
+        sa.Column("id", sa.Uuid(as_uuid=True), nullable=False),
         sa.Column("game", sa.String(length=8), nullable=False),
         sa.Column("issue", sa.String(length=32), nullable=False),
         sa.Column("draw_date", sa.Date(), nullable=False),
@@ -41,24 +41,24 @@ def upgrade() -> None:
         sa.Column("rule_version", sa.String(length=32), nullable=False),
         sa.Column("source_url", sa.Text(), nullable=False),
         sa.Column("source_hash", sa.String(length=64), nullable=False),
-        sa.Column("source_payload", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+        sa.Column("source_payload", sa.JSON().with_variant(postgresql.JSONB(), "postgresql"), nullable=False),
         sa.Column("verified", sa.Boolean(), nullable=False),
         sa.Column(
             "fetched_at",
             sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
+            server_default=sa.func.now(),
             nullable=False,
         ),
         sa.Column(
             "created_at",
             sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
+            server_default=sa.func.now(),
             nullable=False,
         ),
         sa.Column(
             "updated_at",
             sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
+            server_default=sa.func.now(),
             nullable=False,
         ),
         sa.CheckConstraint(_GAME_CHECK, name="ck_draws_game"),
@@ -73,7 +73,7 @@ def upgrade() -> None:
 
     op.create_table(
         "source_snapshots",
-        sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
+        sa.Column("id", sa.Uuid(as_uuid=True), nullable=False),
         sa.Column("game", sa.String(length=8), nullable=False),
         sa.Column("source_url", sa.Text(), nullable=False),
         sa.Column("page_no", sa.Integer(), nullable=False),
@@ -82,7 +82,7 @@ def upgrade() -> None:
         sa.Column(
             "fetched_at",
             sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
+            server_default=sa.func.now(),
             nullable=False,
         ),
         sa.CheckConstraint(_GAME_CHECK, name="ck_source_snapshots_game"),
@@ -98,7 +98,7 @@ def upgrade() -> None:
 
     op.create_table(
         "collector_runs",
-        sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
+        sa.Column("id", sa.Uuid(as_uuid=True), nullable=False),
         sa.Column("game", sa.String(length=8), nullable=False),
         sa.Column("mode", sa.String(length=16), nullable=False),
         sa.Column("status", sa.String(length=16), nullable=False),
@@ -113,7 +113,7 @@ def upgrade() -> None:
         sa.Column(
             "created_at",
             sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
+            server_default=sa.func.now(),
             nullable=False,
         ),
         sa.CheckConstraint(_GAME_CHECK, name="ck_collector_runs_game"),
@@ -154,7 +154,7 @@ def upgrade() -> None:
 
     op.create_table(
         "model_runs",
-        sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
+        sa.Column("id", sa.Uuid(as_uuid=True), nullable=False),
         sa.Column("game", sa.String(length=8), nullable=False),
         sa.Column("target_issue", sa.String(length=32), nullable=False),
         sa.Column("model_name", sa.String(length=40), nullable=False),
@@ -162,13 +162,13 @@ def upgrade() -> None:
         sa.Column("train_start_issue", sa.String(length=32), nullable=False),
         sa.Column("train_end_issue", sa.String(length=32), nullable=False),
         sa.Column("train_size", sa.Integer(), nullable=False),
-        sa.Column("parameters", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+        sa.Column("parameters", sa.JSON().with_variant(postgresql.JSONB(), "postgresql"), nullable=False),
         sa.Column("data_hash", sa.String(length=64), nullable=False),
         sa.Column("locked", sa.Boolean(), nullable=False),
         sa.Column(
             "generated_at",
             sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
+            server_default=sa.func.now(),
             nullable=False,
         ),
         sa.CheckConstraint(_GAME_CHECK, name="ck_model_runs_game"),
@@ -184,22 +184,22 @@ def upgrade() -> None:
 
     op.create_table(
         "backtest_jobs",
-        sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
+        sa.Column("id", sa.Uuid(as_uuid=True), nullable=False),
         sa.Column("game", sa.String(length=8), nullable=False),
         sa.Column("model_name", sa.String(length=40), nullable=False),
-        sa.Column("parameters", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+        sa.Column("parameters", sa.JSON().with_variant(postgresql.JSONB(), "postgresql"), nullable=False),
         sa.Column("min_train_size", sa.Integer(), nullable=False),
-        sa.Column("k_values", postgresql.ARRAY(sa.Integer()), nullable=False),
+        sa.Column("k_values", sa.JSON().with_variant(postgresql.ARRAY(sa.Integer()), "postgresql"), nullable=False),
         sa.Column("max_targets", sa.Integer(), nullable=True),
         sa.Column("status", sa.String(length=16), nullable=False),
         sa.Column("progress_current", sa.Integer(), nullable=False),
         sa.Column("progress_total", sa.Integer(), nullable=False),
-        sa.Column("summary", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
+        sa.Column("summary", sa.JSON().with_variant(postgresql.JSONB(), "postgresql"), nullable=True),
         sa.Column("error_message", sa.Text(), nullable=True),
         sa.Column(
             "created_at",
             sa.DateTime(timezone=True),
-            server_default=sa.text("now()"),
+            server_default=sa.func.now(),
             nullable=False,
         ),
         sa.Column("started_at", sa.DateTime(timezone=True), nullable=True),
@@ -233,8 +233,8 @@ def upgrade() -> None:
 
     op.create_table(
         "ranking_entries",
-        sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
-        sa.Column("model_run_id", postgresql.UUID(as_uuid=True), nullable=False),
+        sa.Column("id", sa.Uuid(as_uuid=True), nullable=False),
+        sa.Column("model_run_id", sa.Uuid(as_uuid=True), nullable=False),
         sa.Column("market", sa.String(length=16), nullable=False),
         sa.Column("mask", sa.String(length=16), nullable=False),
         sa.Column("candidate", sa.String(length=8), nullable=False),
@@ -274,8 +274,8 @@ def upgrade() -> None:
 
     op.create_table(
         "backtest_results",
-        sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
-        sa.Column("job_id", postgresql.UUID(as_uuid=True), nullable=False),
+        sa.Column("id", sa.Uuid(as_uuid=True), nullable=False),
+        sa.Column("job_id", sa.Uuid(as_uuid=True), nullable=False),
         sa.Column("target_issue", sa.String(length=32), nullable=False),
         sa.Column("target_date", sa.Date(), nullable=False),
         sa.Column("market", sa.String(length=16), nullable=False),

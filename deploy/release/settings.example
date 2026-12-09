@@ -1,0 +1,5 @@
+# Copy settings.example to settings.env to override these defaults.
+WEB_PORT=8080
+COLLECTOR_SOURCES=sporttery,17500,500com,qxtool
+SCHEDULER_HOUR=10
+SCHEDULER_MINUTE=0

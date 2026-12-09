@@ -1,0 +1,91 @@
+name: lottery4d
+
+x-backend: &backend
+  image: lottery4d-backend:${LOTTERY_VERSION:?Run install.sh first}
+  pull_policy: never
+  environment:
+    DATABASE_URL: postgresql+psycopg://lottery:${POSTGRES_PASSWORD:?Run install.sh first}@db:5432/lottery_quant
+    ADMIN_API_KEY: ${ADMIN_API_KEY:?Run install.sh first}
+    APP_ENV: production
+    COLLECTOR_SOURCES: ${COLLECTOR_SOURCES:-sporttery,17500,500com,qxtool}
+    ALLOWED_ORIGINS: ""
+    SCHEDULER_HOUR: ${SCHEDULER_HOUR:-10}
+    SCHEDULER_MINUTE: ${SCHEDULER_MINUTE:-0}
+
+services:
+  db:
+    image: postgres:16-alpine
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: lottery_quant
+      POSTGRES_USER: lottery
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "lottery", "-d", "lottery_quant"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    <<: *backend
+    command: ["/app/entrypoint.sh", "migrate"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *backend
+    restart: unless-stopped
+    command: ["/app/entrypoint.sh", "api"]
+    depends_on: &migration
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+
+  collector:
+    <<: *backend
+    restart: unless-stopped
+    command: ["/app/entrypoint.sh", "worker"]
+    depends_on: *migration
+    environment:
+      DATABASE_URL: postgresql+psycopg://lottery:${POSTGRES_PASSWORD}@db:5432/lottery_quant
+      WORKER_JOB_TYPES: collector
+      COLLECTOR_SOURCES: ${COLLECTOR_SOURCES:-sporttery,17500,500com,qxtool}
+
+  backtests:
+    <<: *backend
+    restart: unless-stopped
+    command: ["/app/entrypoint.sh", "worker"]
+    depends_on: *migration
+    environment:
+      DATABASE_URL: postgresql+psycopg://lottery:${POSTGRES_PASSWORD}@db:5432/lottery_quant
+      WORKER_JOB_TYPES: backtest
+
+  scheduler:
+    <<: *backend
+    restart: unless-stopped
+    command: ["/app/entrypoint.sh", "scheduler"]
+    depends_on: *migration
+
+  web:
+    image: lottery4d-web:${LOTTERY_VERSION}
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      LOCAL_AUTO_AUTH: "false"
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+    name: lottery4d_postgres_data

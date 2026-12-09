@@ -1,0 +1,157 @@
+name: Build release packages
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    if: ${{ !github.event.repository.private }}
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build frontend
+        working-directory: frontend
+        env:
+          VITE_LOCAL_AUTO_AUTH: 'true'
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+      - name: Freeze Windows application
+        shell: pwsh
+        run: |
+          python -m pip install ./backend "PyInstaller==6.17.0"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m PyInstaller --noconfirm --clean --name Lottery4D --onedir --paths backend --collect-data tzdata --hidden-import sqlalchemy.dialects.sqlite.pysqlite --add-data "frontend/dist:web" --add-data "backend/alembic:alembic" --add-data "backend/alembic.ini:." deploy/windows/launcher.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Start actual application and check UI and database
+        shell: pwsh
+        run: |
+          $data = Join-Path $env:RUNNER_TEMP 'portable smoke'
+          $proc = Start-Process -FilePath ./dist/Lottery4D/Lottery4D.exe -ArgumentList @('--port', '18766', '--no-browser', '--demo', '--data-dir', "`"$data`"") -WindowStyle Hidden -PassThru
+          try {
+            $healthy = $false
+            for ($i = 0; $i -lt 50; $i++) {
+              if ($proc.HasExited) { throw "Portable build exited with $($proc.ExitCode)." }
+              try {
+                $response = Invoke-RestMethod http://127.0.0.1:18766/api/v1/health -TimeoutSec 2
+                if ($response.database -eq 'ok') { $healthy = $true; break }
+              } catch { Start-Sleep -Seconds 2 }
+            }
+            if (!$healthy) { throw 'Portable readiness check timed out.' }
+            $page = Invoke-WebRequest http://127.0.0.1:18766/backtests
+            if ($page.StatusCode -ne 200 -or $page.Content -notmatch '/assets/') { throw 'SPA failed' }
+            $overview = Invoke-RestMethod http://127.0.0.1:18766/api/v1/dashboard/overview
+            if ($overview.counts.p5 -ne 650) { throw 'Demo database is missing rows' }
+            if (!(Test-Path (Join-Path $data 'demo/research.sqlite3'))) { throw 'SQLite file missing' }
+          } finally {
+            if (!$proc.HasExited) { Stop-Process -Id $proc.Id }
+          }
+      - name: Package
+        shell: pwsh
+        run: |
+          Copy-Item docs/DEPLOYMENT.md,LICENSE,deploy/windows/DEMO.cmd dist/Lottery4D
+          Compress-Archive -LiteralPath 'dist/Lottery4D' -DestinationPath Lottery4D-Windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: Lottery4D-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  linux:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build preloaded container images
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=v0.0.0
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then version="$GITHUB_REF_NAME"; fi
+          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          mkdir release
+          cp deploy/release/* docs/DEPLOYMENT.md LICENSE release/
+          printf '%s\n' "$version" > release/VERSION
+          docker build -t "lottery4d-backend:$version" backend/
+          docker build --build-arg VITE_LOCAL_AUTO_AUTH=false -t "lottery4d-web:$version" frontend/
+          docker pull postgres:16-alpine
+          docker save "lottery4d-backend:$version" "lottery4d-web:$version" postgres:16-alpine | gzip -1 > release/images.tar.gz
+      - name: Run deployment smoke test and verify backup restore
+        working-directory: release
+        run: |
+          bash install.sh
+          curl --fail --silent --show-error http://127.0.0.1:8080/api/v1/health | jq -e '.database == "ok"'
+          curl --fail --silent --show-error http://127.0.0.1:8080/backtests | grep '/assets/'
+          dump="$(bash maintain.sh backup | tail -n1)"
+          export LOTTERY_VERSION="$(cat VERSION)"
+          docker compose exec -T db createdb -U lottery restore_check
+          docker compose exec -T db pg_restore -U lottery --exit-on-error -d restore_check < "$dump"
+          docker compose exec -T db psql -U lottery -d restore_check -At -c 'select version_num from alembic_version' | grep -qx '20261117_0002'
+      - name: Package
+        run: tar -czf Lottery4D-Linux-x64.tar.gz --exclude=.env --exclude=backups --exclude=.installed-version -C release .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-release
+          path: Lottery4D-Linux-x64.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  cloudflare:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package static research report
+        run: |
+          python3 deploy/cloudflare/build.py --output cloudflare-dist --version "$GITHUB_REF_NAME"
+          test -s cloudflare-dist/index.html
+          (cd cloudflare-dist && zip -q -r ../Lottery4D-Cloudflare.zip .)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cloudflare-release
+          path: Lottery4D-Cloudflare.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    if: ${{ github.ref_type == 'tag' }}
+    needs: [windows, linux, cloudflare]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Record checksums and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$GITHUB_REF_NAME"
+          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          cd assets
+          sha256sum Lottery4D-* > SHA256SUMS.txt
+          gh release create "$version" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --draft Lottery4D-* SHA256SUMS.txt
+          gh release edit "$version" --repo "$GITHUB_REPOSITORY" --draft=false
