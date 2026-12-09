@@ -91,15 +91,27 @@ jobs:
 
   linux:
     if: ${{ !github.event.repository.private }}
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      BUNDLE_ARCH: ${{ matrix.arch }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - name: Verify dependency installation on clean Ubuntu and Debian
+      - name: Verify architecture selection and dependency installation
         shell: bash
         run: |
           for script in deploy/release/*.sh; do bash -n "$script"; done
-          for image in ubuntu:24.04 debian:12-slim; do
+          test "$(bash deploy/release/install-linux.sh --print-asset)" = "Lottery4D-Linux-$BUNDLE_ARCH.tar.gz"
+          images=(ubuntu:24.04 debian:12-slim fedora:43 rockylinux:9)
+          for image in "${images[@]}"; do
             docker run --rm \
               -v /var/run/docker.sock:/var/run/docker.sock \
               -v "$PWD/deploy/release:/installer:ro" \
@@ -115,6 +127,7 @@ jobs:
           mkdir release
           cp deploy/release/* docs/DEPLOYMENT.md LICENSE release/
           printf '%s\n' "$version" > release/VERSION
+          printf '%s\n' "$BUNDLE_ARCH" > release/ARCH
           docker build -t "lottery4d-backend:$version" backend/
           docker build --build-arg VITE_LOCAL_AUTO_AUTH=false -t "lottery4d-web:$version" frontend/
           docker pull postgres:16-alpine
@@ -134,13 +147,15 @@ jobs:
           test -n "$current" && test "$current" = "$restored"
       - name: Package
         run: |
-          tar -czf Lottery4D-Linux-x64.tar.gz --exclude=.env --exclude=backups --exclude=.installed-version -C release .
-          cp deploy/release/install-linux.sh .
+          tar -czf "Lottery4D-Linux-$BUNDLE_ARCH.tar.gz" --exclude=.env --exclude=backups --exclude=.installed-version -C release .
+      - name: Include the shared bootstrap
+        if: matrix.arch == 'x64'
+        run: cp deploy/release/install-linux.sh .
       - uses: actions/upload-artifact@v4
         with:
-          name: linux-release
+          name: linux-${{ matrix.arch }}-release
           path: |
-            Lottery4D-Linux-x64.tar.gz
+            Lottery4D-Linux-${{ matrix.arch }}.tar.gz
             install-linux.sh
           if-no-files-found: error
           retention-days: 1

@@ -2,7 +2,7 @@
 
 下载 [Releases](https://github.com/nbbk/lottery-4d-quant/releases) 中的 Windows 便携包、Linux 容器部署包或 Cloudflare 报告包。安装、配置示例、备份和使用步骤见 [部署与使用指南](docs/DEPLOYMENT.md)。
 
-Ubuntu 或 Debian x64 一键部署（自动安装缺失的依赖）：
+Linux 一键部署会自动选择 x64 或 ARM64 包，并为支持的发行版安装缺失的依赖：
 
 ```bash
 curl -fL https://github.com/nbbk/lottery-4d-quant/releases/latest/download/install-linux.sh -o install-linux.sh && sudo bash install-linux.sh

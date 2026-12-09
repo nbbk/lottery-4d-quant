@@ -6,25 +6,10 @@ compose_ready() {
     docker compose up --help 2>/dev/null | grep -F -- '--wait-timeout' >/dev/null
 }
 
-ensure_dependencies() {
-  local need_engine=0 need_compose=0 need_ssl=0 distro suite package
+install_apt_dependencies() {
+  local distro="$1" suite="$2" need_engine="$3" need_compose="$4" need_ssl="$5" package
   local -a packages=()
 
-  command -v docker >/dev/null || need_engine=1
-  compose_ready || need_compose=1
-  command -v openssl >/dev/null || need_ssl=1
-  if ((need_engine || need_compose || need_ssl)); then
-    . /etc/os-release
-    distro="${ID:-unknown}"
-    suite="${UBUNTU_CODENAME:-${VERSION_CODENAME:-}}"
-    if [[ "$distro" != ubuntu && "$distro" != debian ]]; then
-      echo "Automatic dependency installation supports Ubuntu and Debian. Install Docker Engine, Docker Compose and OpenSSL on $distro, then retry." >&2
-      return 1
-    fi
-    if ((EUID != 0)); then
-      echo 'Installing missing dependencies requires root. Run sudo bash install.sh with the same options.' >&2
-      return 1
-    fi
     export DEBIAN_FRONTEND=noninteractive
     apt-get update
     if ((need_engine)); then
@@ -43,8 +28,8 @@ ensure_dependencies() {
         install -m 0755 -d /etc/apt/keyrings
         curl -fsSL "https://download.docker.com/linux/$distro/gpg" -o /etc/apt/keyrings/lottery4d-docker.asc
         chmod 0644 /etc/apt/keyrings/lottery4d-docker.asc
-        printf 'Types: deb\nURIs: https://download.docker.com/linux/%s\nSuites: %s\nComponents: stable\nArchitectures: amd64\nSigned-By: /etc/apt/keyrings/lottery4d-docker.asc\n' \
-          "$distro" "$suite" > /etc/apt/sources.list.d/lottery4d-docker.sources
+        printf 'Types: deb\nURIs: https://download.docker.com/linux/%s\nSuites: %s\nComponents: stable\nArchitectures: %s\nSigned-By: /etc/apt/keyrings/lottery4d-docker.asc\n' \
+          "$distro" "$suite" "$(dpkg --print-architecture)" > /etc/apt/sources.list.d/lottery4d-docker.sources
         apt-get update
       fi
       packages+=(docker-ce docker-ce-cli containerd.io docker-compose-plugin)
@@ -62,6 +47,62 @@ ensure_dependencies() {
     fi
     ((need_ssl == 0)) || packages+=(openssl)
     apt-get install -y --no-remove "${packages[@]}"
+}
+
+install_rpm_dependencies() {
+  local distro="$1" need_engine="$2" need_compose="$3" need_ssl="$4" upstream
+  local -a packages=()
+  case "$distro" in
+    fedora|centos|rhel|rocky) upstream="$distro" ;;
+    almalinux) upstream=alma ;;
+    ol) upstream=oracle ;;
+  esac
+  if ((need_engine)) || { ((need_compose)) && rpm -q docker-ce-cli >/dev/null 2>&1; }; then
+    if ! dnf -q repolist --enabled | grep -E '^docker-ce-stable[[:space:]]' >/dev/null; then
+      if ! command -v curl >/dev/null; then
+        dnf -y install curl
+      fi
+      curl -fsSL "https://download.docker.com/linux/$upstream/docker-ce.repo" \
+        -o /etc/yum.repos.d/lottery4d-docker.repo
+    fi
+  fi
+  ((need_engine == 0)) || packages+=(docker-ce docker-ce-cli containerd.io)
+  ((need_compose == 0)) || packages+=(docker-compose-plugin)
+  ((need_ssl == 0)) || packages+=(openssl)
+  dnf -y install "${packages[@]}"
+}
+
+ensure_dependencies() {
+  local need_engine=0 need_compose=0 need_ssl=0 distro package
+  command -v docker >/dev/null || need_engine=1
+  if ((need_engine == 0)) && ! docker --version | grep -F 'Docker version ' >/dev/null; then
+    echo 'The docker command is not Docker Engine. Install Docker Engine explicitly and retry.' >&2
+    return 1
+  fi
+  compose_ready || need_compose=1
+  command -v openssl >/dev/null || need_ssl=1
+  if ((need_engine || need_compose || need_ssl)); then
+    if ((EUID != 0)); then
+      echo 'Installing missing dependencies requires root. Run sudo bash install.sh with the same options.' >&2
+      return 1
+    fi
+    . /etc/os-release
+    distro="${ID:-unknown}"
+    case "$distro" in
+      ubuntu|debian|raspbian)
+        package="$distro"
+        # Docker publishes ARM64 Raspberry Pi OS packages in its Debian repository.
+        [[ "$distro" != raspbian ]] || package=debian
+        install_apt_dependencies "$package" "${UBUNTU_CODENAME:-${VERSION_CODENAME:-}}" "$need_engine" "$need_compose" "$need_ssl"
+        ;;
+      fedora|rhel|centos|rocky|almalinux|ol)
+        install_rpm_dependencies "$distro" "$need_engine" "$need_compose" "$need_ssl"
+        ;;
+      *)
+        echo "No automatic package installation for $distro. Install Docker Engine, Docker Compose and OpenSSL, then retry." >&2
+        return 1
+        ;;
+    esac
   fi
   if ! compose_ready; then
     echo 'Docker Compose with --wait-timeout support is required.' >&2
@@ -69,7 +110,7 @@ ensure_dependencies() {
   fi
   if ! docker info >/dev/null 2>&1; then
     if ((EUID == 0)) && command -v systemctl >/dev/null; then
-      systemctl start docker || true
+      systemctl enable --now docker || true
     fi
     if ! docker info >/dev/null; then
       echo 'Docker is unavailable. Check the service and your permissions, then rerun (sudo bash install.sh on a standard rootful host).' >&2

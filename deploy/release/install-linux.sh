@@ -2,14 +2,22 @@
 # Download, verify and install the latest published Linux package.
 set -euo pipefail
 umask 077
-[[ "$(uname -s):$(uname -m)" == Linux:x86_64 ]] || { echo 'This installer requires Linux x86_64.' >&2; exit 1; }
+case "$(uname -s):$(uname -m)" in
+  Linux:x86_64|Linux:amd64) arch=x64 ;;
+  Linux:aarch64|Linux:arm64) arch=arm64 ;;
+  *) echo "Unsupported platform: $(uname -s) $(uname -m). Use 64-bit x86 or ARM Linux." >&2; exit 1 ;;
+esac
+archive="Lottery4D-Linux-$arch.tar.gz"
+if [[ "${1:-}" == --print-asset ]]; then
+  printf '%s\n' "$archive"
+  exit 0
+fi
 if ((EUID != 0)); then
   echo 'Run with sudo (or as root) so missing system packages can be installed.' >&2
   exit 1
 fi
 destination="${1:-./lottery4d}"
 base=https://github.com/nbbk/lottery-4d-quant/releases/latest/download
-archive=Lottery4D-Linux-x64.tar.gz
 mkdir -- "$destination"
 cd -- "$destination"
 if command -v curl >/dev/null; then

@@ -5,7 +5,7 @@
 | 我想做什么 | 下载 | 需要准备 |
 | --- | --- | --- |
 | 在自己的 Windows 电脑研究历史数据 | `Lottery4D-Windows-x64.zip` | Windows 10/11 x64 和可写的数据目录 |
-| 在已有服务器长期开启采集和回测 | `install-linux.sh` 或 `Lottery4D-Linux-x64.tar.gz` | Linux x64，Ubuntu 和 Debian 支持自动安装依赖 |
+| 在已有服务器长期开启采集和回测 | `install-linux.sh`，或架构对应的 `Lottery4D-Linux-x64.tar.gz` / `Lottery4D-Linux-arm64.tar.gz` | Linux x64 或 ARM64 |
 | 在 Cloudflare 免费展示一份报告 | `Lottery4D-Cloudflare.zip` | 免费 Cloudflare 账户 |
 
 Windows 上运行 `Get-FileHash .\Lottery4D-Windows-x64.zip -Algorithm SHA256`。Linux 上把校验文件放在下载目录，运行 `sha256sum --ignore-missing -c SHA256SUMS.txt`。
@@ -34,7 +34,7 @@ Windows 上运行 `Get-FileHash .\Lottery4D-Windows-x64.zip -Algorithm SHA256`�
 
 ## 2. Linux 容器版
 
-在 Ubuntu 或 Debian x64 服务器上执行以下命令。它下载脚本和最新部署包，校验 SHA-256，并自动安装缺失的 Docker Engine、Compose 和 OpenSSL。需要管理员权限和网络。
+在 64 位 Linux 上执行以下命令。脚本按 CPU 架构下载 x64 或 ARM64 包，校验 SHA-256，并根据发行版安装缺失的 Docker Engine、Compose 和 OpenSSL。需要管理员权限和网络。
 
 ```bash
 curl -fL https://github.com/nbbk/lottery-4d-quant/releases/latest/download/install-linux.sh -o install-linux.sh && sudo bash install-linux.sh
@@ -53,7 +53,9 @@ sudo bash install.sh
 
 安装脚本加载包内镜像、生成随机凭据、迁移数据库并等待健康检查。默认端口只绑定服务器本机。在自己电脑通过 SSH 访问远端服务器示例如下，将地址和登录用户换成实际值。
 
-其他 Linux x64 发行版可先按 [Docker 官方安装文档](https://docs.docker.com/engine/install/) 安装依赖，再运行安装脚本。脚本会保留已有 Docker 安装，出现包冲突时会提示处理方法。
+Ubuntu、Debian 和 64 位 Raspberry Pi OS 使用 APT。Fedora、RHEL、CentOS Stream、Rocky Linux、AlmaLinux 和 Oracle Linux 使用 DNF。请使用 Docker 软件源仍提供软件包的发行版版本。其他 Linux 发行版可先按 [Docker 官方安装文档](https://docs.docker.com/engine/install/) 安装依赖，再运行安装脚本。脚本保留已有 Docker 安装，出现包冲突时会提示处理方法。
+
+ARM 设备需要运行 64 位操作系统。如果 `uname -m` 返回 `armv7l`，请更换 64 位系统再部署。可运行 `bash install-linux.sh --print-asset` 查看当前机器会下载的文件。
 
 ```bash
 ssh -N -L 8080:127.0.0.1:8080 admin@server.example.com
