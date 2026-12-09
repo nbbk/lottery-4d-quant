@@ -2,6 +2,12 @@
 
 下载 [Releases](https://github.com/nbbk/lottery-4d-quant/releases) 中的 Windows 便携包、Linux 容器部署包或 Cloudflare 报告包。安装、配置示例、备份和使用步骤见 [部署与使用指南](docs/DEPLOYMENT.md)。
 
+Ubuntu 或 Debian x64 一键部署（自动安装缺失的依赖）：
+
+```bash
+curl -fL https://github.com/nbbk/lottery-4d-quant/releases/latest/download/install-linux.sh -o install-linux.sh && sudo bash install-linux.sh
+```
+
 一个面向**官方历史开奖数据、随机性研究和滚动样本外回测**的完整 Web 项目。系统统一抽取排列5与7星彩开奖号码从左到右的 `P1–P4`，先生成 `0000–9999` 的四位概率分布，再聚合为头尾、四种三字定位和四位完全定位。
 
 > 本项目不生成未来期投注号码，不包含下注、赔率、收单、输赢结算或自动投注功能。历史回放只接受数据库中已经开奖的期号。

@@ -5,7 +5,7 @@
 | 我想做什么 | 下载 | 需要准备 |
 | --- | --- | --- |
 | 在自己的 Windows 电脑研究历史数据 | `Lottery4D-Windows-x64.zip` | Windows 10/11 x64 和可写的数据目录 |
-| 在已有服务器长期开启采集和回测 | `Lottery4D-Linux-x64.tar.gz` | Linux x64、Docker Engine、Compose v2、OpenSSL |
+| 在已有服务器长期开启采集和回测 | `install-linux.sh` 或 `Lottery4D-Linux-x64.tar.gz` | Linux x64，Ubuntu 和 Debian 支持自动安装依赖 |
 | 在 Cloudflare 免费展示一份报告 | `Lottery4D-Cloudflare.zip` | 免费 Cloudflare 账户 |
 
 Windows 上运行 `Get-FileHash .\Lottery4D-Windows-x64.zip -Algorithm SHA256`。Linux 上把校验文件放在下载目录，运行 `sha256sum --ignore-missing -c SHA256SUMS.txt`。
@@ -34,16 +34,26 @@ Windows 上运行 `Get-FileHash .\Lottery4D-Windows-x64.zip -Algorithm SHA256`�
 
 ## 2. Linux 容器版
 
-按 [Docker 官方安装文档](https://docs.docker.com/engine/install/) 安装 Docker Engine 和 Docker Compose v2。使用单独目录保存部署文件。
+在 Ubuntu 或 Debian x64 服务器上执行以下命令。它下载脚本和最新部署包，校验 SHA-256，并自动安装缺失的 Docker Engine、Compose 和 OpenSSL。需要管理员权限和网络。
+
+```bash
+curl -fL https://github.com/nbbk/lottery-4d-quant/releases/latest/download/install-linux.sh -o install-linux.sh && sudo bash install-linux.sh
+```
+
+默认部署到当前目录下的 `lottery4d`。可以用 `sudo bash install-linux.sh /opt/lottery4d` 指定一个尚未创建的目录。仓库与本地源码都可以直接运行同一份 [install-linux.sh](../deploy/release/install-linux.sh)。已有部署请按升级步骤操作。
+
+手动下载部署包时，仍然可以由包内脚本自动检查和安装依赖。
 
 ```bash
 mkdir lottery4d
 tar -xzf Lottery4D-Linux-x64.tar.gz -C lottery4d
 cd lottery4d
-bash install.sh
+sudo bash install.sh
 ```
 
 安装脚本加载包内镜像、生成随机凭据、迁移数据库并等待健康检查。默认端口只绑定服务器本机。在自己电脑通过 SSH 访问远端服务器示例如下，将地址和登录用户换成实际值。
+
+其他 Linux x64 发行版可先按 [Docker 官方安装文档](https://docs.docker.com/engine/install/) 安装依赖，再运行安装脚本。脚本会保留已有 Docker 安装，出现包冲突时会提示处理方法。
 
 ```bash
 ssh -N -L 8080:127.0.0.1:8080 admin@server.example.com
