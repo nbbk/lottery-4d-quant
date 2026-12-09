@@ -140,6 +140,15 @@ jobs:
           curl --fail --silent --show-error http://127.0.0.1:8080/backtests | grep '/assets/'
           dump="$(bash maintain.sh backup | tail -n1)"
           export LOTTERY_VERSION="$(cat VERSION)"
+          mapfile -t services < <(docker compose ps -aq)
+          test "${#services[@]}" -eq 7
+          docker inspect "${services[@]}" | jq -e 'all(.[]; .HostConfig.LogConfig.Type == "local" and .HostConfig.LogConfig.Config["max-size"] == "10m" and .HostConfig.LogConfig.Config["max-file"] == "3" and .HostConfig.LogConfig.Config.compress == "true")'
+          sudo bash maintain.sh disk
+          sudo bash maintain.sh check-disk
+          if sudo LOTTERY_MIN_RUNTIME_FREE_MIB=99999999 bash maintain.sh check-disk; then
+            echo 'Disk check failed to reject a threshold higher than available storage' >&2
+            exit 1
+          fi
           docker compose exec -T db createdb -U lottery restore_check
           docker compose exec -T db pg_restore -U lottery --exit-on-error -d restore_check < "$dump"
           current="$(docker compose exec -T db psql -U lottery -d lottery_quant -At -c 'select version_num from alembic_version')"

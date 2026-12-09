@@ -1,6 +1,14 @@
 name: lottery4d
 
+x-logging: &logging
+  driver: local
+  options:
+    max-size: "${LOG_MAX_SIZE:-10m}"
+    max-file: "${LOG_MAX_FILES:-3}"
+    compress: "true"
+
 x-backend: &backend
+  logging: *logging
   image: lottery4d-backend:${LOTTERY_VERSION:?Run install.sh first}
   pull_policy: never
   environment:
@@ -16,6 +24,7 @@ x-backend: &backend
 
 services:
   db:
+    logging: *logging
     image: postgres:16-alpine
     pull_policy: never
     restart: unless-stopped
@@ -77,6 +86,7 @@ services:
     depends_on: *migration
 
   web:
+    logging: *logging
     image: lottery4d-web:${LOTTERY_VERSION}
     pull_policy: never
     restart: unless-stopped

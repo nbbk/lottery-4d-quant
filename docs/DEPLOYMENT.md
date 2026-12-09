@@ -70,6 +70,8 @@ WEB_PORT=9080
 COLLECTOR_SOURCES=sporttery,17500,500com,qxtool
 SCHEDULER_HOUR=10
 SCHEDULER_MINUTE=0
+LOG_MAX_SIZE=10m
+LOG_MAX_FILES=3
 ```
 
 调度使用北京时间。需要长期公网访问时，配置 Cloudflare Tunnel 和 Access 登录策略，源站填 `http://127.0.0.1:9080`（端口以你的配置为准）。隧道进程需运行在 Docker 宿主机。先完成身份策略再分享地址。使用已有域名和服务器，避免额外开通付费服务。[Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/) · [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/)
@@ -80,7 +82,19 @@ SCHEDULER_MINUTE=0
 sudo bash maintain.sh status
 sudo bash maintain.sh backup
 sudo bash maintain.sh logs
+sudo bash maintain.sh disk
+sudo bash maintain.sh check-disk
 ```
+
+### 磁盘和日志
+
+所有容器默认使用 Docker `local` 日志驱动。每个容器轮转保留三个约 10 MiB 的文件，旧日志会压缩。可在 `settings.env` 修改 `LOG_MAX_SIZE` 和 `LOG_MAX_FILES`，然后再次运行安装脚本，让 Compose 按新配置重建容器。
+
+`disk` 显示部署目录、Docker 存储、数据库和备份用量。`check-disk` 默认以 1 GiB 可用空间为阈值，可用 `sudo LOTTERY_MIN_RUNTIME_FREE_MIB=2048 bash maintain.sh check-disk` 改成 2 GiB，低于阈值会返回失败，可接入已有的监控。镜像导入前默认要求 Docker 数据目录至少有 3 GiB 可用空间。备份前按数据库当前大小加 256 MiB 预检，并在失败时清理本次临时文件。
+
+日志轮转只限制容器输出。PostgreSQL 数据卷、手工备份、下载包和旧镜像仍会占用空间。定期查看用量，把需要长期保留的备份转移到独立磁盘。脚本保留已有数据。
+
+### 升级步骤
 
 升级前保留旧目录、镜像包和备份。先执行 `bash maintain.sh stop` 停止服务，再把新版解压到另一目录。复制旧目录的 `.env`、可选的 `settings.env` 及 `.installed-version` 到新版目录，执行 `bash install.sh --after-backup`。同一个 Docker 实例使用名为 `lottery4d_postgres_data` 的数据卷，所有版本共用它。
 

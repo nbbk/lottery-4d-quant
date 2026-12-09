@@ -8,6 +8,7 @@ case "$(uname -s):$(uname -m)" in
   *) echo "Unsupported platform: $(uname -s) $(uname -m). Use 64-bit x86 or ARM Linux." >&2; exit 1 ;;
 esac
 source ./dependencies.sh
+source ./storage.sh
 if [[ "${1:-}" == --check-deps ]]; then
   ensure_dependencies
   echo 'Docker, Compose and OpenSSL are ready.'
@@ -29,6 +30,12 @@ case "$host_arch:$(docker info --format '{{.Architecture}}')" in
   x64:x86_64|x64:amd64|arm64:aarch64|arm64:arm64) ;;
   *) echo 'The selected Docker daemon architecture does not match this bundle.' >&2; exit 1 ;;
 esac
+docker_root="$(docker info --format '{{.DockerRootDir}}')"
+if [[ -n "$docker_root" && -d "$docker_root" ]]; then
+  require_space "$docker_root" "${LOTTERY_MIN_DOCKER_FREE_MIB:-3072}" "Loading the container images"
+else
+  echo "Docker data directory is not visible from this host. Check its free space before loading the images." >&2
+fi
 settings=()
 [[ ! -f settings.env ]] || settings=(--env-file settings.env)
 if [[ ! -f .env ]]; then
