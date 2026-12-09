@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     admin_api_key: str = ""
     portable_mode: bool = False
     demo_mode: bool = False
+    queue_retries: bool = False
 
     sporttery_history_url: str = (
         "https://webapi.sporttery.cn/gateway/lottery/getHistoryPageListV1.qry"

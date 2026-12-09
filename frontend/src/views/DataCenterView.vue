@@ -9,13 +9,15 @@ import StatusTag from '@/components/StatusTag.vue'
 const game = ref<'p5' | 'qxc'>('p5')
 const loading = ref(false)
 const syncing = ref(false)
+const importing = ref(false)
+const csvInput = ref<HTMLInputElement>()
 const rerunningId = ref<string | null>(null)
 const rows = ref<Draw[]>([])
 const runs = ref<CollectorRun[]>([])
 const runsHasMore = ref(false)
 const pager = reactive({ page: 1, pageSize: 30, total: 0 })
 const issue = ref('')
-const pages = ref(3)
+const syncMode = ref<'recent' | 'full'>('recent')
 let timer: number | undefined
 
 async function loadDraws() {
@@ -29,26 +31,69 @@ async function loadDraws() {
 async function loadRuns(reset = true) {
   const offset = reset ? 0 : runs.value.length
   const { data } = await api.get<CollectorRun[]>('/collectors/runs', { params: { limit: 20, offset } })
+    const previous = new Map(runs.value.map((run) => [run.id, run.status]))
   runs.value = reset ? data : [...runs.value, ...data]
   runsHasMore.value = data.length === 20
+    if (reset && data.some((run) =>
+      run.game === game.value && run.status === 'succeeded' &&
+      ['queued', 'running'].includes(previous.get(run.id) ?? '')
+    )) await loadDraws()
 }
 async function loadMoreRuns() { await loadRuns(false) }
 async function rerun(run: CollectorRun) {
   rerunningId.value = run.id
   try {
     await api.post(`/collectors/runs/${run.id}/run-now`)
-    ElMessage.success('采集任务已重新执行')
+    ElMessage.success('已提交重试')
   } catch (error: any) { ElMessage.error(error?.response?.data?.detail ?? '重跑失败，请稍后刷新查看状态') }
   finally { rerunningId.value = null; await loadRuns() }
 }
 async function sync() {
   syncing.value = true
   try {
-    const { data } = await api.post<CollectorRun>('/collectors/sync', { game: game.value, max_pages: pages.value })
+    const { data } = await api.post<CollectorRun>('/collectors/sync', {
+      game: game.value,
+      mode: syncMode.value,
+      max_pages: syncMode.value === 'full' ? 500 : 3,
+    })
     ElMessage.success(`同步任务已创建：${data.id.slice(0, 8)}`)
     await loadRuns()
   } catch (error: any) { ElMessage.error(error?.response?.data?.detail ?? '同步任务创建失败') }
   finally { syncing.value = false }
+}
+async function importCsv(event: Event) {
+  const input = event.currentTarget as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  importing.value = true
+  try {
+    const body = new FormData()
+    body.append('file', file)
+    const { data } = await api.post<{ inserted: number; skipped: number }>('/draws/import.csv', body)
+    ElMessage.success(`导入 ${data.inserted} 期，跳过已有 ${data.skipped} 期`)
+    pager.page = 1
+    await loadDraws()
+  } catch (error: any) {
+    ElMessage.error(error?.response?.data?.detail ?? '导入失败，请检查 CSV 格式')
+  } finally {
+    importing.value = false
+    input.value = ''
+  }
+}
+async function exportCsv() {
+  try {
+    const { data } = await api.get<Blob>('/draws/export.csv', {
+      params: { game: game.value }, responseType: 'blob',
+    })
+    const url = URL.createObjectURL(data)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${game.value}-draws.csv`
+    link.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  } catch {
+    ElMessage.error('CSV 导出失败，请稍后重试')
+  }
 }
 watch(game, () => { pager.page = 1; loadDraws() })
 onMounted(async () => { await Promise.all([loadDraws(), loadRuns()]); timer = window.setInterval(loadRuns, 4000) })
@@ -64,16 +109,23 @@ onBeforeUnmount(() => timer && window.clearInterval(timer))
         <el-button @click="pager.page = 1; loadDraws()">查询</el-button>
       </div>
       <div class="toolbar-right">
-        <el-select v-model="pages" style="width: 150px">
-          <el-option label="最近3页" :value="3" /><el-option label="最近10页" :value="10" />
-          <el-option label="全量上限500页" :value="500" />
+        <el-select v-model="syncMode" style="width: 150px">
+          <el-option label="增量同步" value="recent" />
+          <el-option label="首次全量同步" value="full" />
         </el-select>
         <el-button type="primary" :loading="syncing" :icon="Refresh" @click="sync">同步官方数据</el-button>
       </div>
     </section>
 
     <section class="surface-panel">
-      <div class="section-heading"><div><h2>{{ gameName(game) }}开奖记录</h2><p>前导零按字符串保留；数据库唯一键为彩种+期号</p></div><span class="record-count">共 {{ pager.total }} 期</span></div>
+      <div class="section-heading">
+        <div><h2>{{ gameName(game) }}开奖记录</h2><p>共 {{ pager.total }} 期</p></div>
+        <div>
+          <input ref="csvInput" type="file" accept=".csv,text/csv" hidden @change="importCsv" />
+          <el-button :loading="importing" @click="csvInput?.click()">导入 CSV</el-button>
+          <el-button @click="exportCsv">导出 CSV</el-button>
+        </div>
+      </div>
       <el-table v-loading="loading" :data="rows" stripe>
         <el-table-column prop="issue" label="期号" min-width="110" />
         <el-table-column prop="draw_date" label="开奖日期" width="130" />

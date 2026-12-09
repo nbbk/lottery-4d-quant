@@ -7,6 +7,8 @@ x-backend: &backend
     DATABASE_URL: postgresql+psycopg://lottery:${POSTGRES_PASSWORD:?Run install.sh first}@db:5432/lottery_quant
     ADMIN_API_KEY: ${ADMIN_API_KEY:?Run install.sh first}
     APP_ENV: production
+    APP_VERSION: ${LOTTERY_VERSION}
+    QUEUE_RETRIES: "true"
     COLLECTOR_SOURCES: ${COLLECTOR_SOURCES:-sporttery,17500,500com,qxtool}
     ALLOWED_ORIGINS: ""
     SCHEDULER_HOUR: ${SCHEDULER_HOUR:-10}

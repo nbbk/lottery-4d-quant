@@ -128,11 +128,15 @@ def run_now(run_id: uuid.UUID, session: DbSession):
     run = session.get(CollectorRun, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="collector job not found")
-    if settings.portable_mode:
+    if settings.portable_mode or settings.queue_retries:
         session.execute(
             update(CollectorRun)
             .where(CollectorRun.id == run_id, CollectorRun.status == RunStatus.FAILED.value)
-            .values(status=RunStatus.QUEUED.value, started_at=None, finished_at=None)
+            .values(
+                status=RunStatus.QUEUED.value, started_at=None, finished_at=None,
+                error_message=None, pages_fetched=0, rows_received=0,
+                rows_inserted=0, rows_updated=0,
+            )
         )
         session.commit()
         session.refresh(run)

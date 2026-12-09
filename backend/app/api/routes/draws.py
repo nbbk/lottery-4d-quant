@@ -1,13 +1,38 @@
-from fastapi import APIRouter, Query
+import csv
+
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile
+from fastapi.responses import Response
 from sqlalchemy import select
 
-from app.api.deps import DbSession
+from app.api.deps import DbSession, require_admin
+from app.core.config import settings
 from app.core.enums import Game
 from app.models import Draw
 from app.schemas.common import DrawList, DrawOut
+from app.services.draw_csv import MAX_CSV_BYTES, export_draws, import_draws
 from app.services.draws import list_draws, position_frequencies
 
 router = APIRouter(prefix="/draws", tags=["draws"])
+
+
+@router.get("/export.csv")
+def export_csv(session: DbSession, game: Game) -> Response:
+    return Response(
+        export_draws(session, game), media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{game.value}-draws.csv"'},
+    )
+
+
+@router.post("/import.csv", dependencies=[Depends(require_admin)])
+def import_csv(session: DbSession, file: UploadFile) -> dict[str, int]:
+    if settings.demo_mode:
+        raise HTTPException(409, "请在正式模式中导入历史数据。")
+    try:
+        return import_draws(session, file.file.read(MAX_CSV_BYTES + 1))
+    except UnicodeDecodeError as exc:
+        raise HTTPException(422, "CSV 必须使用 UTF-8 编码。") from exc
+    except (ValueError, csv.Error) as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @router.get("", response_model=DrawList)

@@ -33,7 +33,7 @@ from app.services.sources import (
     rule_version_for,
     source_in_cooldown,
 )
-from app.services.stale_jobs import reclaim_stale_job_if_needed
+from app.services.stale_jobs import execution_lock, reclaim_stale_job_if_needed
 
 logger = logging.getLogger(__name__)
 
@@ -792,6 +792,18 @@ def _persist_page(
 def process_collector_job(
     session: Session, run_id: uuid.UUID, *, allow_running: bool = False
 ) -> CollectorRun:
+    with execution_lock(session, run_id, wait=allow_running) as acquired:
+        if acquired:
+            return _process_collector_job(session, run_id, allow_running=allow_running)
+        run = session.get(CollectorRun, run_id)
+        if run is None:
+            raise ValueError("Collector job not found")
+        return run
+
+
+def _process_collector_job(
+    session: Session, run_id: uuid.UUID, *, allow_running: bool
+) -> CollectorRun:
     """执行一次采集任务（同步跑完整个采集过程）。
 
     重跑语义（与回测 process_backtest_job 对齐，只有 SUCCEEDED 才直接返回）：
@@ -808,7 +820,8 @@ def process_collector_job(
     # 僵尸任务先回收：RUNNING 但 started_at 已超时（Worker 已死）时，
     # 在这里就地翻为 FAILED，下面按 FAILED 语义重跑；Worker 停了也能
     # 靠界面点一次 run-now 救回来。未超时则保持原样、不抢跑。
-    reclaim_stale_job_if_needed(session, run, kind="collector")
+    if not allow_running:
+        reclaim_stale_job_if_needed(session, run, kind="collector")
     if run.status == RunStatus.SUCCEEDED.value:
         return run
     if run.status == RunStatus.RUNNING.value and not allow_running:

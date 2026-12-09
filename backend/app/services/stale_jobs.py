@@ -24,10 +24,13 @@ run-now 按 FAILED 语义重新执行，前端已有的重跑按钮即可接住�
 from __future__ import annotations
 
 import logging
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -47,6 +50,37 @@ _MODEL: dict[JobKind, type[CollectorRun] | type[BacktestJob]] = {
     "collector": CollectorRun,
     "backtest": BacktestJob,
 }
+
+
+def _lock_key(job_id: uuid.UUID) -> int:
+    return int.from_bytes(job_id.bytes[:8], "big", signed=True)
+
+
+@contextmanager
+def execution_lock(
+    session: Session, job_id: uuid.UUID, *, wait: bool,
+) -> Iterator[bool]:
+    bind = session.get_bind()
+    if bind.dialect.name != "postgresql":
+        yield True
+        return
+    engine = bind.engine
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+        key = _lock_key(job_id)
+        if wait:
+            connection.execute(select(func.pg_advisory_lock(key)))
+            acquired = True
+        else:
+            acquired = bool(connection.scalar(select(func.pg_try_advisory_lock(key))))
+        try:
+            yield acquired
+        finally:
+            if acquired:
+                try:
+                    connection.execute(select(func.pg_advisory_unlock(key)))
+                except Exception:
+                    connection.invalidate()
+                    logger.exception("Could not release execution lock for %s", job_id)
 
 
 def utcnow() -> datetime:
@@ -118,6 +152,10 @@ def reclaim_stale_running_jobs(
             )
         )
         for row in rows:
+            if session.get_bind().dialect.name == "postgresql" and not session.scalar(
+                select(func.pg_try_advisory_xact_lock(_lock_key(row.id)))
+            ):
+                continue
             _mark_stale(row, limit, current)
             counts[kind] += 1
             logger.warning(

@@ -12,14 +12,14 @@ Windows 上运行 `Get-FileHash .\Lottery4D-Windows-x64.zip -Algorithm SHA256`�
 
 ## 1. Windows 便携版
 
-1. 完整解压，保留 `Lottery4D.exe` 和同目录的 `_internal`。建议解压到 E 盘可写目录，如 `E:\Apps\Lottery4D`。
-2. 双击 `Lottery4D.exe`。浏览器自动打开研究后台，启动窗口在使用期间保持开启。
+1. 完整解压，保留 `START.cmd` 和同目录的 `runtime`。建议解压到 E 盘可写目录，如 `E:\Apps\Lottery4D`。
+2. 双击 `START.cmd`。浏览器自动打开研究后台，启动窗口在使用期间保持开启。
 3. 数据默认保存在程序目录的 `data`。可以在 PowerShell 指定独立的数据目录。
 
 双击 `DEMO.cmd` 可使用离线合成数据先体验回放和回测。示例库保存在 `data/demo`，正式版启动后使用独立的真实数据库。
 
 ```powershell
-.\Lottery4D.exe --data-dir 'E:\CodexProjectData\lottery-4d-quant\personal'
+.\START.cmd --data-dir 'E:\CodexProjectData\lottery-4d-quant\personal'
 ```
 
 启动器选择可用的本机端口。只有启动器打开的浏览器地址会建立写入会话。关闭程序前，在控制台按 Ctrl+C。重启后，被中断的任务会显示为失败，可在页面重试。
@@ -27,7 +27,7 @@ Windows 上运行 `Get-FileHash .\Lottery4D-Windows-x64.zip -Algorithm SHA256`�
 升级时先关闭旧程序，然后解压新版到另一目录，并让新版继续使用原 `--data-dir`。默认数据目录用户可把整个 `data` 目录复制到新版目录。安装升级前先备份。
 
 ```powershell
-.\Lottery4D.exe --backup --data-dir 'E:\CodexProjectData\lottery-4d-quant\personal'
+.\START.cmd --backup --data-dir 'E:\CodexProjectData\lottery-4d-quant\personal'
 ```
 
 备份位于数据目录的 `backups`。恢复时先退出程序，创建一个空目录，将选定备份复制为该目录的 `research.sqlite3`，再用 `--data-dir` 指向该目录运行。回滚时使用旧程序和升级前的备份目录。
@@ -106,6 +106,14 @@ python deploy/cloudflare/build.py --output report-dist --summary summary.json \
 2. **历史回放**。选择已有开奖的期号，查看训练区间、真实排名和 Top-K 覆盖。
 3. **滚动回测**。先选 500 期作为最小训练期数，运行 100 个目标期。比较实际覆盖、同覆盖量随机基准、样本量和多重检验结果。出现候选信号时，用独立样本复验。[回测方法](https://github.com/nbbk/lottery-4d-quant/blob/main/docs/METHODOLOGY.md)
 4. **查看任务**。采集和回测在后台执行。页面可关闭，程序窗口或服务器保持运行。失败任务可重试。
+
+数据中心可导出当前彩种的全部记录，也可导入 UTF-8 CSV。期号应保留前导零，号码用空格分隔，导入上限 2 MiB。重复彩种与期号会跳过，导入记录以未核验状态保存。下面是格式示例，实际使用请换成已核实的历史记录。
+
+```csv
+game,issue,draw_date,full_result
+p5,26306,2026-11-16,0 3 2 4 3
+qxc,26131,2026-11-15,4 5 6 1 9 7 3
+```
 
 ## 5. 维护者发布
 

@@ -83,11 +83,14 @@ def run_backtest_now(job_id: uuid.UUID, session: DbSession):
     job = session.get(BacktestJob, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="job not found")
-    if settings.portable_mode:
+    if settings.portable_mode or settings.queue_retries:
         session.execute(
             update(BacktestJob)
             .where(BacktestJob.id == job_id, BacktestJob.status == RunStatus.FAILED.value)
-            .values(status=RunStatus.QUEUED.value, started_at=None, finished_at=None)
+            .values(
+                status=RunStatus.QUEUED.value, started_at=None, finished_at=None,
+                error_message=None, progress_current=0, progress_total=0,
+            )
         )
         session.commit()
         session.refresh(job)

@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: '3.12.10'
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -32,18 +32,28 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npm run build
-      - name: Freeze Windows application
+      - name: Bundle Windows runtime and application
         shell: pwsh
         run: |
-          python -m pip install ./backend "PyInstaller==6.17.0"
+          $bundle = Join-Path (Get-Location) 'dist/Lottery4D'
+          New-Item -ItemType Directory -Path $bundle -Force | Out-Null
+          $download = Join-Path $env:RUNNER_TEMP 'python-embed.zip'
+          Invoke-WebRequest 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip' -OutFile $download
+          Expand-Archive -LiteralPath $download -DestinationPath "$bundle/runtime"
+          @('python312.zip', '.', 'Lib/site-packages', 'import site') | Set-Content -LiteralPath "$bundle/runtime/python312._pth" -Encoding ASCII
+          python -m pip install ./backend --target "$bundle/runtime/Lib/site-packages" --no-compile
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python -m PyInstaller --noconfirm --clean --name Lottery4D --onedir --paths backend --collect-data tzdata --hidden-import sqlalchemy.dialects.sqlite.pysqlite --add-data "frontend/dist:web" --add-data "backend/alembic:alembic" --add-data "backend/alembic.ini:." deploy/windows/launcher.py
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item backend/alembic.ini,deploy/windows/launcher.py,deploy/windows/START.cmd,deploy/windows/DEMO.cmd $bundle
+          Copy-Item backend/alembic "$bundle/alembic" -Recurse
+          Copy-Item frontend/dist "$bundle/web" -Recurse
+          Set-Content -LiteralPath "$bundle/VERSION" -Value $env:GITHUB_REF_NAME -Encoding ASCII
       - name: Start actual application and check UI and database
         shell: pwsh
         run: |
           $data = Join-Path $env:RUNNER_TEMP 'portable smoke'
-          $proc = Start-Process -FilePath ./dist/Lottery4D/Lottery4D.exe -ArgumentList @('--port', '18766', '--no-browser', '--demo', '--data-dir', "`"$data`"") -WindowStyle Hidden -PassThru
+          $stdout = Join-Path $env:RUNNER_TEMP 'portable.stdout.log'
+          $stderr = Join-Path $env:RUNNER_TEMP 'portable.stderr.log'
+          $proc = Start-Process -FilePath ./dist/Lottery4D/runtime/python.exe -ArgumentList @('dist/Lottery4D/launcher.py', '--port', '18766', '--no-browser', '--demo', '--data-dir', "`"$data`"") -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
           try {
             $healthy = $false
             for ($i = 0; $i -lt 50; $i++) {
@@ -61,11 +71,12 @@ jobs:
             if (!(Test-Path (Join-Path $data 'demo/research.sqlite3'))) { throw 'SQLite file missing' }
           } finally {
             if (!$proc.HasExited) { Stop-Process -Id $proc.Id }
+            Get-Content $stdout,$stderr
           }
       - name: Package
         shell: pwsh
         run: |
-          Copy-Item docs/DEPLOYMENT.md,LICENSE,deploy/windows/DEMO.cmd dist/Lottery4D
+          Copy-Item docs/DEPLOYMENT.md,LICENSE dist/Lottery4D
           Compress-Archive -LiteralPath 'dist/Lottery4D' -DestinationPath Lottery4D-Windows-x64.zip
       - uses: actions/upload-artifact@v4
         with:

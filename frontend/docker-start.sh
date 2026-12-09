@@ -25,4 +25,4 @@ case "${AUTO_AUTH}" in
     ;;
 esac
 
-exec nginx -g 'daemon off;'
+exec /docker-entrypoint.sh nginx -g 'daemon off;'

@@ -8,7 +8,6 @@ import random
 import secrets
 import socket
 import sqlite3
-import sys
 import threading
 import time
 import webbrowser
@@ -24,9 +23,8 @@ def run() -> None:
     parser.add_argument("--backup", action="store_true")
     parser.add_argument("--demo", action="store_true")
     args = parser.parse_args()
-    bundle = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
-    program = Path(sys.executable).parent if getattr(sys, "frozen", False) else bundle
-    data = (args.data_dir or program / "data").resolve()
+    bundle = Path(__file__).resolve().parent
+    data = (args.data_dir or bundle / "data").resolve()
     if args.demo:
         data = data / "demo"
     data.mkdir(parents=True, exist_ok=True)
@@ -93,6 +91,7 @@ def serve(bundle: Path, data: Path, database: Path, port: int, no_browser: bool,
         os.environ.update(
             DATABASE_URL=URL.create("sqlite", database=database.as_posix()).render_as_string(),
             APP_ENV="portable",
+            APP_VERSION=(bundle / "VERSION").read_text(encoding="utf-8").strip(),
             PORTABLE_MODE="true",
             DEMO_MODE=str(demo).lower(),
             ADMIN_API_KEY=session_key,

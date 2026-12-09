@@ -1,2 +1,2 @@
 @echo off
-"%~dp0Lottery4D.exe" --demo
+call "%~dp0START.cmd" --demo
