@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, nextTick, reactive, ref } from 'vue'
+import { ElMessage } from 'element-plus'
 import { api, type MetricRow } from '@/services/api'
 import { maskName, modelName, percent } from '@/utils/format'
 import { modelHelp, researchHelp } from '@/utils/help'
@@ -30,6 +31,27 @@ const groupMask = ref('HT')
 const groupK = ref(9)
 const selectedGroup = computed(() => summary.value?.groups.find((group) => group.mask === groupMask.value))
 const selectedLevel = computed(() => selectedGroup.value?.levels.find((level) => level.k === groupK.value))
+const selectedRows = computed(() => selectedGroup.value?.ranking.slice(0, groupK.value) ?? [])
+const copyDialog = ref(false)
+const copyBuffer = ref('')
+const copyField = ref<HTMLTextAreaElement | null>(null)
+
+async function copySelected() {
+  const candidates = selectedRows.value.map((row) => row.candidate)
+  if (!candidates.length) return
+  const text = candidates.join('\n')
+  try {
+    await navigator.clipboard.writeText(text)
+    ElMessage.success(`已复制 ${candidates.length} 组码`)
+  } catch {
+    // Some browsers block clipboard writes or serve the app over plain HTTP.
+    copyBuffer.value = text
+    copyDialog.value = true
+    await nextTick()
+    copyField.value?.focus()
+    copyField.value?.select()
+  }
+}
 
 async function calculate() {
   loading.value = true
@@ -103,7 +125,13 @@ async function download(type: 'data' | 'groups') {
         </template>
       </section>
       <section class="surface-panel">
-        <div class="section-heading"><h2>下一期 Top-K 组码 <HelpPopover title="组码怎么读" text="X 表示该位不限。各档从同一张概率榜截取，Top 3 包含 Top 1。若概率相同，组码按固定顺序显示，先后不代表优势。" /></h2><el-button @click="download('groups')">下载全部候选空间和档位 CSV</el-button></div>
+        <div class="section-heading">
+          <h2>下一期 Top-K 组码 <HelpPopover title="组码怎么读" text="X 表示该位不限。各档从同一张概率榜截取，Top 3 包含 Top 1。若概率相同，组码按固定顺序显示，先后不代表优势。" /></h2>
+          <div class="group-actions">
+            <el-button type="primary" :disabled="!selectedRows.length" @click="copySelected">复制当前 {{ groupK }} 组码</el-button>
+            <el-button @click="download('groups')">下载全部档位 CSV</el-button>
+          </div>
+        </div>
         <div class="two-column">
           <el-select v-model="groupMask" aria-label="候选空间">
             <el-option v-for="group in summary.groups" :key="group.mask" :label="maskName(group.mask)" :value="group.mask" />
@@ -113,7 +141,7 @@ async function download(type: 'data' | 'groups') {
           </el-select>
         </div>
         <p v-if="selectedLevel">这 {{ selectedLevel.k }} 组的模型概率合计 {{ percent(selectedLevel.model_mass, 3) }}，同覆盖量随机基准 {{ percent(selectedLevel.baseline, 3) }}。</p>
-        <el-table :data="selectedGroup?.ranking.slice(0, groupK) ?? []" stripe>
+        <el-table :data="selectedRows" stripe>
           <el-table-column prop="rank" label="排名" />
           <el-table-column label="组码"><template #default="s"><span class="number-code">{{ s.row.candidate }}</span></template></el-table-column>
           <el-table-column label="单组模型概率"><template #default="s">{{ percent(s.row.probability, 5) }}</template></el-table-column>
@@ -129,5 +157,15 @@ async function download(type: 'data' | 'groups') {
         </el-table>
       </section>
     </template>
+    <el-dialog v-model="copyDialog" title="复制组码" width="min(420px, 92vw)" @opened="copyField?.select()">
+      <p>浏览器未允许自动复制。请选择下方组码并复制。</p>
+      <textarea ref="copyField" :value="copyBuffer" readonly rows="8" class="copy-field" aria-label="待复制的组码" />
+    </el-dialog>
   </div>
 </template>
+
+<style scoped>
+.group-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.group-actions .el-button + .el-button { margin-left: 0; }
+.copy-field { width: 100%; resize: vertical; font-family: monospace; }
+</style>

@@ -4,6 +4,50 @@ umask 077
 state=/var/lib/lottery4d-host
 origin=https://github.com/nbbk/lottery-4d-quant
 
+check_domain_https() {
+  local domain="$1"
+  for attempt in {1..15}; do
+    if curl --noproxy '*' --resolve "$domain:443:127.0.0.1" --max-time 4 -fsS \
+      "https://$domain/api/v1/health" >/dev/null; then
+      return 0
+    fi
+    sleep 4
+  done
+  echo 'HTTPS certificate is not ready. Check DNS and public TCP 443.' >&2
+  return 1
+}
+
+domain_site() {
+  local domain="$1" port="$2"
+  printf '%s {\n tls {\n issuer acme {\n disable_http_challenge\n }\n }\n reverse_proxy 127.0.0.1:%s\n}\n' "$domain" "$port"
+}
+
+extend_existing_proxy() {
+  local domain="$1" port="$2" container config image pending previous
+  read -r container < "$state/existing-proxy"
+  [[ "$container" == lottery4d-access ]]
+  config="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/etc/caddy/Caddyfile"}}{{.Source}}{{end}}{{end}}' "$container")"
+  [[ "$config" == /root/lottery4d-access/Caddyfile && -f "$config" && ! -L "$config" ]]
+  image="$(docker inspect --format '{{.Image}}' "$container")"
+  previous="$(mktemp "$state/proxy-rollback.XXXXXXXX")"
+  pending="$(mktemp "$state/proxy-pending.XXXXXXXX")"
+  cp -- "$config" "$previous"
+  if [[ ! -f "$state/proxy-base.Caddyfile" ]]; then
+    cp -- "$config" "$state/proxy-base.Caddyfile"
+  fi
+  { cat "$state/proxy-base.Caddyfile"; domain_site "$domain" "$port"; } > "$pending"
+  if docker run --rm --mount "type=bind,src=$pending,dst=/etc/caddy/Caddyfile,readonly" "$image" caddy validate --config /etc/caddy/Caddyfile; then
+    if cat "$pending" > "$config" && docker restart "$container" && check_domain_https "$domain"; then
+      rm -- "$pending" "$previous"
+      return 0
+    fi
+    cat "$previous" > "$config"
+    docker restart "$container"
+  fi
+  rm -- "$pending" "$previous"
+  return 1
+}
+
 compose_cli() {
   local dir="$1"
   shift
@@ -48,6 +92,8 @@ update_app() {
   )
   printf '%s\n' "$next" > "$state/current.new"
   mv -- "$state/current.new" "$state/current"
+  install -m 700 "$next/host.sh" "$state/host.new"
+  mv -- "$state/host.new" "$state/host.sh"
 }
 
 configure_domain() {
@@ -56,7 +102,12 @@ configure_domain() {
   getent ahostsv4 "$domain" >/dev/null
   port="$(sed -n 's/^WEB_PORT=//p' "$dir/settings.env" 2>/dev/null | tail -1 || true)"
   port="${port:-8080}"
-  [[ "$port" =~ ^[0-9]{1,5}$ ]] && ((10#$port >= 1 && 10#$port <= 65535))
+  [[ "$port" =~ ^[0-9]{1,5}$ ]]
+  ((10#$port >= 1 && 10#$port <= 65535))
+  if [[ -f "$state/existing-proxy" ]]; then
+    extend_existing_proxy "$domain" "$port"
+    return
+  fi
   docker pull caddy:2-alpine
   image="$(docker image inspect --format '{{index .RepoDigests 0}}' caddy:2-alpine)"
   running="$(docker ps --filter 'name=^/lottery4d-domain$' --format '{{.Names}}')"
@@ -64,7 +115,7 @@ configure_domain() {
     echo 'TCP 443 is already in use. Configure the existing reverse proxy for this domain.' >&2
     return 1
   fi
-  printf '{\n admin off\n auto_https disable_redirects\n}\n%s {\n tls {\n issuer acme {\n disable_http_challenge\n }\n }\n reverse_proxy 127.0.0.1:%s\n}\n' "$domain" "$port" > "$cfg.next"
+  { printf '{\n admin off\n auto_https disable_redirects\n}\n'; domain_site "$domain" "$port"; } > "$cfg.next"
   docker run --rm --mount "type=bind,src=$cfg.next,dst=/etc/caddy/Caddyfile,readonly" "$image" caddy validate --config /etc/caddy/Caddyfile
   install -m 700 -d "$state/caddy-data" "$state/caddy-config"
   if [[ -n "$running" ]]; then docker rm -f lottery4d-domain; fi
@@ -74,15 +125,7 @@ configure_domain() {
     --mount "type=bind,src=$cfg,dst=/etc/caddy/Caddyfile,readonly" \
     --mount "type=bind,src=$state/caddy-data,dst=/data" \
     --mount "type=bind,src=$state/caddy-config,dst=/config" "$image"
-  for attempt in {1..15}; do
-    if curl --noproxy '*' --resolve "$domain:443:127.0.0.1" --max-time 4 -fsS \
-      "https://$domain/api/v1/health" >/dev/null; then
-      return 0
-    fi
-    sleep 4
-  done
-  echo 'HTTPS certificate is not ready. Check DNS and public TCP 443.' >&2
-  return 1
+  check_domain_https "$domain"
 }
 
 case "${1:-}" in
