@@ -20,7 +20,7 @@ const navItems = [
 function storeKey() {
   saveAdminKey(adminKey.value)
   keyDialog.value = false
-  ElMessage.success(adminKey.value ? 'API密钥已保存在本机浏览器' : '已清除API密钥')
+  ElMessage.success(adminKey.value ? 'API 密钥已保存到当前标签页' : '已清除 API 密钥')
 }
 </script>
 
@@ -55,7 +55,7 @@ function storeKey() {
   </div>
 
   <el-dialog v-if="!localAutoAuth" v-model="keyDialog" title="配置写操作API密钥" width="480px">
-    <p class="dialog-help">仅保存在当前浏览器 localStorage，用于数据同步、回测和历史回放请求。</p>
+    <p class="dialog-help">密钥保存在当前标签页，用于数据同步、回测和历史回放。关闭标签页后需要重新输入。</p>
     <el-input v-model="adminKey" type="password" show-password placeholder="填写与后端 ADMIN_API_KEY 一致的密钥" />
     <template #footer><el-button @click="keyDialog = false">取消</el-button><el-button type="primary" @click="storeKey">保存</el-button></template>
   </el-dialog>

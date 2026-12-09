@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from typing import Any
 
 import numpy as np
@@ -163,3 +163,40 @@ def build_distribution(
     if total <= 0:
         raise ValueError("Probability model returned zero total mass")
     return grid / total
+
+
+def walk_forward_distributions(
+    model_name: str,
+    draws: Sequence[DrawVector],
+    target_indices: Sequence[int],
+    parameters: dict[str, Any],
+) -> Iterator[np.ndarray]:
+    """Yield distributions for increasing indices before reading each target."""
+    if model_name == ModelName.UNIFORM:
+        grid = build_distribution(model_name, (), parameters)
+        for _ in target_indices:
+            yield grid
+        return
+    if model_name != ModelName.BAYESIAN_POSITION:
+        for target in target_indices:
+            yield build_distribution(model_name, draws[:target], parameters)
+        return
+
+    alpha = float(parameters.get("alpha", 1.0))
+    window = _optional_window(parameters)
+    if not np.isfinite(alpha) or alpha <= 0:
+        raise ValueError("alpha must be finite and greater than zero")
+    matrix = _validated_matrix(draws)
+    positions = np.arange(4)
+    active_start = active_end = 0
+    counts = np.zeros((4, 10), dtype=np.float64)
+    for target in target_indices:
+        start = max(0, target - window) if window else 0
+        for index in range(active_start, min(start, active_end)):
+            counts[positions, matrix[index]] -= 1
+        for index in range(max(active_end, start), target):
+            counts[positions, matrix[index]] += 1
+        active_start, active_end = start, target
+        probabilities = (counts + alpha) / ((target - start) + 10.0 * alpha)
+        grid = _outer_grid(probabilities)
+        yield grid / grid.sum()

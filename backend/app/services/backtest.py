@@ -16,7 +16,7 @@ from app.core.enums import DEFAULT_K_VALUES, Game, ModelName, RunStatus
 from app.models import BacktestJob, BacktestResult, Draw
 from app.quant.markets import actual_candidate, actual_rank, market_views, top_ranked
 from app.quant.metrics import MetricAccumulator
-from app.quant.models import build_distribution
+from app.quant.models import build_distribution, walk_forward_distributions
 from app.quant.types import DrawVector
 from app.services.stale_jobs import execution_lock, reclaim_stale_job_if_needed
 
@@ -205,11 +205,10 @@ def _process_backtest_job(
         accumulators: dict[tuple[str, str, int], MetricAccumulator] = {}
         pending: list[BacktestResult] = []
 
-        for completed, target_index in enumerate(target_indices, start=1):
+        distributions = walk_forward_distributions(job.model_name, vectors, target_indices, job.parameters)
+        targets = zip(target_indices, distributions, strict=True)
+        for completed, (target_index, distribution) in enumerate(targets, start=1):
             target = draws[target_index]
-            distribution = build_distribution(
-                job.model_name, vectors[:target_index], job.parameters
-            )
             for view in market_views(distribution, target.digits):
                 ranking = top_ranked(view.values, view.labels, max_k)
                 cumulative = np.cumsum([item.probability for item in ranking])

@@ -49,7 +49,7 @@ bash install.sh
 ssh -N -L 8080:127.0.0.1:8080 admin@server.example.com
 ```
 
-浏览器访问 [http://localhost:8080](http://localhost:8080)。需要同步或计算时，从服务器的 `.env` 读取 `ADMIN_API_KEY`，填到网页右上角。该密钥等同于管理权限。
+浏览器访问 [http://localhost:8080](http://localhost:8080)。需要同步或计算时，从服务器的 `.env` 读取 `ADMIN_API_KEY`，填到网页右上角。密钥等同于管理权限，关闭标签页后需要重新输入。
 
 自定义端口和调度，复制 `settings.example` 为 `settings.env`，例如：
 
@@ -120,3 +120,13 @@ qxc,26131,2026-11-15,4 5 6 1 9 7 3
 日常提交或 PR 运行 [CI](https://github.com/nbbk/lottery-4d-quant/actions/workflows/ci.yml)。正式发版在通过 CI 的提交创建 `vX.Y.Z` 标签并推送。 [发布工作流](https://github.com/nbbk/lottery-4d-quant/actions/workflows/release.yml) 使用标准 GitHub Runner，构建三个包并执行启动检查。全部成功后自动建立 Release。手动运行同一工作流可以预验，产物保留一天。
 
 如果曾经单独创建同名 Release，先检查旧版本和已有资产。升级版本号后重新发布可以保留原有下载。 [GitHub Actions 费用说明](https://docs.github.com/en/actions/concepts/billing-and-usage)
+
+## 6. 排错
+
+| 表现 | 检查方式 |
+| --- | --- |
+| Windows 提示数据目录正在被使用 | 关闭上一次启动的控制台，或通过 `--data-dir` 选择另一个目录 |
+| 浏览器提示缺少管理密钥 | Windows 从启动脚本重新打开会话。服务器从本机 `.env` 读取密钥并填入当前标签页 |
+| 采集失败 | 在数据中心查看任务错误。可先导入已校验的历史 CSV，再排查数据源配置和网络 |
+| 服务器未就绪 | 运行 `bash maintain.sh status`，首次安装尚未成功时可在部署目录设置 `LOTTERY_VERSION="$(cat VERSION)"` 后运行 `docker compose ps -a` 和 `docker compose logs` |
+| Cloudflare 站点只能看报告 | 使用服务器版运行完整平台，需要公网入口时按第 2 节设置 Tunnel 和 Access |

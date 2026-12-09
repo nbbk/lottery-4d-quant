@@ -6,7 +6,7 @@ export const api = axios.create({
 })
 
 api.interceptors.request.use((config) => {
-  const key = window.localStorage.getItem('lottery_admin_key')
+  const key = getAdminKey()
   if (key) config.headers.set('X-Admin-Key', key)
   return config
 })
@@ -150,10 +150,11 @@ export interface ModelRunSummary {
 }
 
 export function saveAdminKey(key: string): void {
-  if (key.trim()) window.localStorage.setItem('lottery_admin_key', key.trim())
-  else window.localStorage.removeItem('lottery_admin_key')
+  window.localStorage.removeItem('lottery_admin_key')
+  if (key.trim()) window.sessionStorage.setItem('lottery_admin_key', key.trim())
+  else window.sessionStorage.removeItem('lottery_admin_key')
 }
 
 export function getAdminKey(): string {
-  return window.localStorage.getItem('lottery_admin_key') ?? ''
+  return window.sessionStorage.getItem('lottery_admin_key') ?? ''
 }

@@ -71,8 +71,12 @@ jobs:
             if (!(Test-Path (Join-Path $data 'demo/research.sqlite3'))) { throw 'SQLite file missing' }
           } finally {
             if (!$proc.HasExited) { Stop-Process -Id $proc.Id }
+            $proc.WaitForExit()
             Get-Content $stdout,$stderr
           }
+          & ./dist/Lottery4D/runtime/python.exe dist/Lottery4D/launcher.py --demo --backup --data-dir "$data"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (!(Get-ChildItem (Join-Path $data 'demo/backups') -Filter '*.sqlite3')) { throw 'Backup file missing' }
       - name: Package
         shell: pwsh
         run: |
@@ -115,7 +119,9 @@ jobs:
           export LOTTERY_VERSION="$(cat VERSION)"
           docker compose exec -T db createdb -U lottery restore_check
           docker compose exec -T db pg_restore -U lottery --exit-on-error -d restore_check < "$dump"
-          docker compose exec -T db psql -U lottery -d restore_check -At -c 'select version_num from alembic_version' | grep -qx '20261117_0002'
+          current="$(docker compose exec -T db psql -U lottery -d lottery_quant -At -c 'select version_num from alembic_version')"
+          restored="$(docker compose exec -T db psql -U lottery -d restore_check -At -c 'select version_num from alembic_version')"
+          test -n "$current" && test "$current" = "$restored"
       - name: Package
         run: tar -czf Lottery4D-Linux-x64.tar.gz --exclude=.env --exclude=backups --exclude=.installed-version -C release .
       - uses: actions/upload-artifact@v4
@@ -164,5 +170,10 @@ jobs:
           [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           cd assets
           sha256sum Lottery4D-* > SHA256SUMS.txt
-          gh release create "$version" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --draft Lottery4D-* SHA256SUMS.txt
+          if state="$(gh release view "$version" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)"; then
+            test "$state" = true
+            gh release upload "$version" --repo "$GITHUB_REPOSITORY" --clobber Lottery4D-* SHA256SUMS.txt
+          else
+            gh release create "$version" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --draft Lottery4D-* SHA256SUMS.txt
+          fi
           gh release edit "$version" --repo "$GITHUB_REPOSITORY" --draft=false
