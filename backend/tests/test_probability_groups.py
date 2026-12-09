@@ -4,7 +4,13 @@ import numpy as np
 
 from app.core.enums import DEFAULT_K_VALUES, MARKET_SPACE_SIZE, MarketMask, ModelName
 from app.quant.types import DrawVector
-from app.services.probability_summary import rank_models, summarize_groups
+from app.services.probability_summary import (
+    add_component_lists,
+    ensemble_components,
+    ensemble_history,
+    rank_models,
+    summarize_groups,
+)
 
 
 def test_probability_groups_have_all_seven_nested_sizes() -> None:
@@ -42,3 +48,21 @@ def test_model_rankings_use_only_eligible_draws_and_keep_ties() -> None:
         for models in levels.values():
             assert {row["model"] for row in models} == {model.value for model in ModelName}
             assert [row["hits"] for row in models] == [100, 100, 100, 0]
+
+
+def test_ensemble_compares_identical_codes_and_uses_only_eligible_windows() -> None:
+    start = date(2025, 1, 1)
+    draws = tuple(DrawVector(str(i), start + timedelta(days=i), (9, 9, 9, 9)) for i in range(105))
+    components = ensemble_components(draws)
+    groups = summarize_groups(np.mean(list(components.values()), axis=0))
+    add_component_lists(groups, components)
+    history = ensemble_history(draws)
+    for group in groups:
+        for source, codes in group["component_lists"].items():
+            assert len(codes) == len(set(codes)) == 72
+            assert all(source in group["scores"][code] for code in codes)
+        for row in group["ranking"]:
+            assert np.isclose(row["probability"], np.mean(list(group["scores"][row["candidate"]].values())))
+        window, = history[group["mask"]][9]
+        assert window["n"] == window["hits"]["ensemble"] == 5
+        assert window["hits"]["uniform"] == 0

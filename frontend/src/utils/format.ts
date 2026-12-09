@@ -3,6 +3,7 @@ export const gameName = (game: string): string => (game === 'p5' ? '排列5' : '
 export const modelName = (model: string): string => {
   const names: Record<string, string> = {
     uniform: '均匀随机基准',
+    ensemble: '综合四种模型',
     bayesian_position: '位置贝叶斯',
     decay_position: '指数衰减位置',
     pairwise_bayesian: '两位联合贝叶斯',

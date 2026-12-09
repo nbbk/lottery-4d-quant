@@ -1,4 +1,7 @@
 from functools import lru_cache
+from typing import Literal
+
+import numpy as np
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -18,6 +21,47 @@ from app.quant.models import build_distribution, walk_forward_distributions
 from app.quant.types import DrawVector
 from app.services.draws import load_draw_vectors
 
+ProbabilityModel = ModelName | Literal["ensemble"]
+
+
+@lru_cache(maxsize=2)
+def ensemble_components(draws: tuple[DrawVector, ...]):
+    return {model.value: build_distribution(model, draws, {}) for model in ModelName}
+
+
+def add_component_lists(groups, components):
+    markets = {name: market_probabilities(grid) for name, grid in components.items()}
+    for group in groups:
+        mask = MarketMask(group["mask"])
+        labels = LABELS[mask]
+        lists = {name: [r.candidate for r in top_ranked(market[mask], labels, 72)]
+                 for name, market in markets.items()}
+        wanted = {code for codes in lists.values() for code in codes}
+        wanted.update(row["candidate"] for row in group["ranking"])
+        group["component_lists"] = lists
+        group["scores"] = {
+            label: {name: float(market[mask][i]) for name, market in markets.items()}
+            for i, label in enumerate(labels) if label in wanted
+        }
+
+
+@lru_cache(maxsize=2)
+def ensemble_history(draws: tuple[DrawVector, ...]):
+    targets = range(max(100, len(draws) - 1000), len(draws))
+    streams = [walk_forward_distributions(m, draws, targets, {}) for m in ModelName]
+    names = [m.value for m in ModelName] + ["ensemble"]
+    masks = list(MarketMask)
+    ranks = np.empty((len(targets), len(names), len(masks)), dtype=int)
+    for t, (index, *grids) in enumerate(zip(targets, *streams, strict=True)):
+        for m, grid in enumerate([*grids, np.mean(grids, axis=0)]):
+            for j, view in enumerate(market_views(grid, draws[index].digits)):
+                ranks[t, m, j] = actual_rank(view.values, view.actual_index)
+    return {
+        mask.value: {k: [
+            {"n": n, "hits": dict(zip(names, (ranks[-n:, :, j] <= k).sum(axis=0).tolist()))}
+            for n in (5, 10, 50, 100, 500, 1000) if n <= len(targets)
+        ] for k in DEFAULT_K_VALUES} for j, mask in enumerate(masks)
+    }
 
 def summarize_groups(grid) -> list[dict]:
     groups = []
@@ -79,10 +123,15 @@ def rank_models(draws: tuple[DrawVector, ...]) -> dict:
     }
 
 
-def estimate_distribution(session: Session, game: Game, model: ModelName):
+def estimate_distribution(session: Session, game: Game, model: ProbabilityModel):
     draws = load_draw_vectors(session, game)
     if not draws:
         raise HTTPException(409, "请先同步或导入已开奖数据。")
+    if model == "ensemble":
+        if len(draws) < 100:
+            raise HTTPException(409, "综合模型需要至少 100 期历史开奖。")
+        components = ensemble_components(tuple(draws))
+        return draws, None, {}, np.mean(list(components.values()), axis=0)
     audit = session.scalar(
         select(BacktestJob)
         .where(
@@ -99,7 +148,7 @@ def estimate_distribution(session: Session, game: Game, model: ModelName):
     return draws, audit, params, build_distribution(model, draws, params)
 
 
-def summarize_probability(session: Session, game: Game, model: ModelName) -> dict:
+def summarize_probability(session: Session, game: Game, model: ProbabilityModel) -> dict:
     draws, audit, params, grid = estimate_distribution(session, game, model)
     audit_summary = audit.summary if audit else None
     metrics = audit_summary.get("metrics", []) if audit_summary else []
@@ -120,9 +169,16 @@ def summarize_probability(session: Session, game: Game, model: ModelName) -> dic
         conclusion = "这个彩种和模型还没有已完成的样本外回测。目前只能看到模型估计，可靠性未验证。"
     else:
         conclusion = audit_summary["conclusion"]
+    groups = summarize_groups(grid)
+    history = None
+    if model == "ensemble":
+        snapshot = tuple(draws)
+        add_component_lists(groups, ensemble_components(snapshot))
+        history = ensemble_history(snapshot)
+        conclusion = "四种模型使用默认参数各算一次，每种占 25%。按同一组码的平均概率重新排名。"
     return {
         "game": game.value,
-        "model": model.value,
+        "model": str(model),
         "last_issue": draws[-1].issue,
         "last_draw_date": draws[-1].draw_date.isoformat(),
         "draw_count": len(draws),
@@ -131,7 +187,8 @@ def summarize_probability(session: Session, game: Game, model: ModelName) -> dic
         "fair_position_probability": 0.1,
         "fair_exact_probability": 0.0001,
         "conclusion": conclusion,
-        "groups": summarize_groups(grid),
+        "groups": groups,
+        "ensemble_history": history,
         "audit": None if not audit_summary else {
             "job_id": str(audit.id),
             "targets": audit_summary.get("evaluated_targets"),

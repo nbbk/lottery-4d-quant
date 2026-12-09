@@ -17,9 +17,12 @@ interface Summary {
   groups: Array<{
     mask: string
     ranking: Array<{ rank: number; candidate: string; probability: number }>
+    component_lists?: Record<string, string[]>
+    scores?: Record<string, Record<string, number>>
     levels: Array<{ k: number; model_mass: number; baseline: number }>
   }>
   audit: null | { job_id: string; k: number; targets: number; start?: string; end?: string; metrics: MetricRow[] }
+  ensemble_history?: Record<string, Record<number, Array<{ n: number; hits: Record<string, number> }>>> | null
 }
 
 interface ModelRecommendations {
@@ -39,9 +42,23 @@ const loading = ref(false)
 const error = ref('')
 const groupMask = ref('HT')
 const groupK = ref(9)
+const listSource = ref('ensemble')
+const components = Object.keys(modelHelp)
+const ensembleHelp = '四种模型以默认参数分别计算，每个模型占 25%。综合概率是四个估计的算术平均。'
 const selectedGroup = computed(() => summary.value?.groups.find((group) => group.mask === groupMask.value))
 const selectedLevel = computed(() => selectedGroup.value?.levels.find((level) => level.k === groupK.value))
-const selectedRows = computed(() => selectedGroup.value?.ranking.slice(0, groupK.value) ?? [])
+const selectedRows = computed(() => {
+  const group = selectedGroup.value
+  const source = group?.component_lists?.[listSource.value]
+  if (!source || !group?.scores) return group?.ranking.slice(0, groupK.value) ?? []
+  const scores = group.scores
+  return source.slice(0, groupK.value).map((candidate, i) => ({
+    candidate, rank: i + 1,
+    probability: components.reduce((sum, model) => sum + scores[candidate][model], 0) / components.length,
+  }))
+})
+const historicalWindows = computed(() => summary.value?.ensemble_history?.[groupMask.value]?.[groupK.value] ?? [])
+const combinedMass = computed(() => selectedRows.value.reduce((sum, row) => sum + row.probability, 0))
 const copyDialog = ref(false)
 const copyBuffer = ref('')
 const copyField = ref<HTMLTextAreaElement | null>(null)
@@ -105,6 +122,7 @@ async function calculate() {
   try {
     const { data } = await api.get<Summary>('/research/probability-summary', { params })
     summary.value = data
+    listSource.value = 'ensemble'
     submitted.value = params
   } catch (reason: any) {
     error.value = typeof reason?.response?.data?.detail === 'string' ? reason.response.data.detail : '计算失败，请稍后重试。'
@@ -136,8 +154,9 @@ async function download(type: 'data' | 'groups') {
           <el-option label="7 星彩" value="qxc" /><el-option label="排列 5" value="p5" />
         </el-select></el-form-item>
         <el-form-item>
-          <template #label>模型 <HelpPopover :title="modelName(filters.model)" :text="modelHelp[filters.model] ?? ''" /></template>
+          <template #label>模型 <HelpPopover :title="modelName(filters.model)" :text="modelHelp[filters.model] ?? ensembleHelp" /></template>
           <el-select v-model="filters.model">
+            <el-option :label="modelName('ensemble')" value="ensemble" />
             <el-option v-for="(text, name) in modelHelp" :key="name" :label="modelName(name)" :value="name">
               {{ modelName(name) }}<HelpPopover :title="modelName(name)" :text="text" />
             </el-option>
@@ -196,15 +215,33 @@ async function download(type: 'data' | 'groups') {
           <h2>下一期 Top-K 组码 <HelpPopover title="组码怎么读" text="X 表示该位不限。各档从同一张概率榜截取，Top 3 包含 Top 1。若概率相同，组码按固定顺序显示，先后不代表优势。" /></h2>
           <div class="group-actions">
             <el-button type="primary" :disabled="!selectedRows.length" @click="copySelected">复制当前 {{ groupK }} 组码</el-button>
-            <el-button @click="download('groups')">下载全部档位 CSV</el-button>
+            <el-button @click="download('groups')">{{ summary.ensemble_history ? '下载综合榜全部档位 CSV' : '下载全部档位 CSV' }}</el-button>
           </div>
         </div>
-        <p v-if="selectedLevel">{{ maskName(groupMask) }} · 这 {{ selectedLevel.k }} 组的模型概率合计 {{ percent(selectedLevel.model_mass, 3) }}，同覆盖量随机基准 {{ percent(selectedLevel.baseline, 3) }}。</p>
+        <el-select v-if="summary.ensemble_history" v-model="listSource" aria-label="查看候选榜" style="max-width: 240px">
+          <el-option v-for="m in ['ensemble', ...components]" :key="m" :label="modelName(m)" :value="m" />
+        </el-select>
+        <p v-if="selectedLevel">{{ maskName(groupMask) }} · 这 {{ selectedLevel.k }} 组的{{ summary.ensemble_history ? '综合估计' : '模型' }}概率合计 {{ percent(combinedMass, 3) }}，同覆盖量随机基准 {{ percent(selectedLevel.baseline, 3) }}。</p>
         <el-table :data="selectedRows" stripe>
           <el-table-column prop="rank" label="排名" />
           <el-table-column label="组码"><template #default="s"><span class="number-code">{{ s.row.candidate }}</span></template></el-table-column>
-          <el-table-column label="单组模型概率"><template #default="s">{{ percent(s.row.probability, 5) }}</template></el-table-column>
+          <el-table-column :label="summary.ensemble_history ? '综合估计概率' : '单组模型概率'"><template #default="s">{{ percent(s.row.probability, 5) }}</template></el-table-column>
+          <template v-if="selectedGroup?.scores">
+            <el-table-column v-for="m in components" :key="m" :label="modelName(m)">
+              <template #default="s">{{ percent(selectedGroup!.scores![s.row.candidate][m], 5) }}</template>
+            </el-table-column>
+          </template>
         </el-table>
+        <template v-if="summary.ensemble_history">
+          <h3>各榜前 {{ groupK }} 组的历史实测命中率</h3>
+          <el-table v-if="historicalWindows.length" :data="historicalWindows" stripe>
+            <el-table-column label="观察窗口"><template #default="s">最近 {{ s.row.n }} 期</template></el-table-column>
+            <el-table-column v-for="m in ['ensemble', ...components]" :key="m" :label="modelName(m)">
+              <template #default="s">{{ s.row.hits[m] }}/{{ s.row.n }} · {{ percent(s.row.hits[m] / s.row.n, 1) }}</template>
+            </el-table-column>
+          </el-table>
+          <p v-else>前 100 期用于训练，积累至少 5 个后续评估期后显示实测值。</p>
+        </template>
       </section>
       <section class="surface-panel">
         <div class="section-heading"><h2>前四位数字概率</h2><el-button @click="download('data')">下载 10,000 组概率 CSV</el-button></div>
