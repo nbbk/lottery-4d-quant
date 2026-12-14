@@ -44,8 +44,8 @@ router.beforeEach(async (to) => {
   }
 })
 
-router.afterEach((to) => {
-  document.title = `${String(to.meta.title ?? '研究平台')} · 四位数开奖量化研究平台`
+router.afterEach((to, _from, failure) => {
+  if (!failure) document.title = String(to.meta.title ?? '研究总览')
 })
 
 export default router
