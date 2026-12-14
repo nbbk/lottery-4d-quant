@@ -4,6 +4,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { api, getAdminKey, saveAdminKey } from '@/services/api'
+import { clearRecentCodes } from '@/utils/recentCodes'
 
 const route = useRoute()
 const router = useRouter()
@@ -15,6 +16,7 @@ onMounted(async () => {
 async function logout() {
   try {
     await api.post('/admin/logout')
+    clearRecentCodes()
     saveAdminKey('')
     await router.replace('/login')
   } catch { ElMessage.error('退出失败，请重试。') }
@@ -28,6 +30,7 @@ const navItems = [
   { path: '/data', label: '数据中心', icon: 'Coin' },
   { path: '/backtests', label: '滚动回测', icon: 'TrendCharts' },
   { path: '/probabilities', label: '下一期概率', icon: 'DataAnalysis' },
+  { path: '/exclude', label: '组码排除', icon: 'Filter' },
   { path: '/replay', label: '历史回放', icon: 'Clock' },
   { path: '/methodology', label: '方法与审计', icon: 'DocumentChecked' },
   { path: '/settings', label: '管理设置', icon: 'Setting' },
@@ -66,7 +69,11 @@ function storeKey() {
           <el-button v-else-if="!localAutoAuth" :icon="Key" @click="keyDialog = true">API密钥</el-button>
         </div>
       </header>
-      <main class="page-content"><RouterView /></main>
+      <main class="page-content">
+        <RouterView v-slot="{ Component }">
+          <KeepAlive include="ProbabilitySummaryView"><component :is="Component" /></KeepAlive>
+        </RouterView>
+      </main>
     </div>
   </div>
 

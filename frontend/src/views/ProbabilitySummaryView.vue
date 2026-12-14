@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
+import { useRouter } from 'vue-router'
+import { rememberCodes, sendRanking } from '@/utils/recentCodes'
 import { api, type MetricRow } from '@/services/api'
 import { gameName, maskName, modelName, percent } from '@/utils/format'
 import { modelHelp, researchHelp } from '@/utils/help'
@@ -47,6 +49,17 @@ const listSource = ref('ensemble')
 const components = Object.keys(modelHelp)
 const ensembleHelp = '四种模型以默认参数分别计算，每个模型占 25%。综合概率是四个估计的算术平均。'
 const selectedGroup = computed(() => summary.value?.groups.find((group) => group.mask === groupMask.value))
+const router = useRouter()
+const ranking = computed(() => selectedGroup.value?.component_lists?.[listSource.value]
+  ?? selectedGroup.value?.ranking.map(row => row.candidate) ?? [])
+function openExclusion() {
+  if (!submitted.value || !summary.value || !ranking.value.length) return
+  const model = listSource.value === 'ensemble' ? submitted.value.model : listSource.value
+  const title = [gameName(submitted.value.game), modelName(model), maskName(groupMask.value),
+    '数据截至第 ' + summary.value.last_issue + ' 期'].join(' · ')
+  sendRanking(title, ranking.value)
+  router.push({ name: 'exclude' })
+}
 const selectedLevel = computed(() => selectedGroup.value?.levels.find((level) => level.k === groupK.value))
 const selectedRows = computed(() => {
   const group = selectedGroup.value
@@ -100,6 +113,7 @@ watch(() => filters.game, async (game, _previous, onCleanup) => {
 async function copySelected(compact = false) {
   const candidates = selectedRows.value.map((row) => row.candidate)
   if (!candidates.length) return
+  rememberCodes([submitted.value?.game, summary.value?.last_issue, groupMask.value].join('/'), candidates)
   const text = compact ? compactCodes(candidates) : candidates.join('\n')
   try {
     await navigator.clipboard.writeText(text)
@@ -217,6 +231,7 @@ async function download(type: 'data' | 'groups') {
           <div class="group-actions">
             <el-button type="primary" :disabled="!selectedRows.length" @click="copySelected()">复制当前 {{ groupK }} 组码</el-button>
             <el-button :disabled="!selectedRows.length" @click="copySelected(true)">合并复制</el-button>
+            <el-button type="primary" plain :disabled="!ranking.length" @click="openExclusion">按排名排除（前 {{ ranking.length }} 组）</el-button>
             <el-button @click="download('groups')">{{ summary.ensemble_history ? '下载综合榜全部档位 CSV' : '下载全部档位 CSV' }}</el-button>
           </div>
         </div>

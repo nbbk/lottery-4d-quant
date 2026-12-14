@@ -117,3 +117,16 @@ a { color: inherit; text-decoration: none; }
 .el-button { border-radius: 8px; }
 .el-input__wrapper, .el-select__wrapper { border-radius: 8px; }
 @media (max-width: 1280px) { .metric-grid { grid-template-columns: repeat(2,1fr); }.two-column { grid-template-columns: 1fr; }.k-grid { grid-template-columns: repeat(4,1fr); } }
+
+.sidebar { overflow-y: auto; }
+@media (max-width: 900px) {
+  html:has(.code-tool), body:has(.code-tool), #app:has(.code-tool) { min-width: 0; }
+  .app-shell:has(.code-tool) { display: block; }
+  .app-shell:has(.code-tool) .sidebar { position: static; width: 100%; padding: 8px; }
+  .app-shell:has(.code-tool) :is(.brand, .sidebar-note, .system-state) { display: none; }
+  .app-shell:has(.code-tool) .nav-list { margin: 0; display: flex; overflow-x: auto; }
+  .app-shell:has(.code-tool) .nav-item { flex: none; padding: 0 8px; gap: 4px; }
+  .main-column:has(.code-tool) { width: 100%; margin: 0; }
+  .main-column:has(.code-tool) .topbar { padding: 0 12px; height: 64px; }
+  .page-content:has(.code-tool) { padding: 12px; }
+}

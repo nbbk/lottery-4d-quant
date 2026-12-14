@@ -196,15 +196,28 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build standalone exclusion page
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          node --experimental-strip-types --test tests/exclusion.test.mjs
+          node scripts/build-exclusion.mjs
+          cp dist/Lottery4D-Exclude.html ..
       - name: Package static research report
         run: |
           python3 deploy/cloudflare/build.py --output cloudflare-dist --version "$GITHUB_REF_NAME"
           test -s cloudflare-dist/index.html
+          cp Lottery4D-Exclude.html cloudflare-dist/exclude.html
           (cd cloudflare-dist && zip -q -r ../Lottery4D-Cloudflare.zip .)
       - uses: actions/upload-artifact@v4
         with:
           name: cloudflare-release
-          path: Lottery4D-Cloudflare.zip
+          path: |
+            Lottery4D-Cloudflare.zip
+            Lottery4D-Exclude.html
           if-no-files-found: error
           retention-days: 1
 
