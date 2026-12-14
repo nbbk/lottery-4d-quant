@@ -2,6 +2,8 @@
 
 下载 [Releases](https://github.com/nbbk/lottery-4d-quant/releases) 中的 Windows 便携包、Linux 容器部署包或 Cloudflare 报告包。安装、配置示例、备份和使用步骤见 [部署与使用指南](docs/DEPLOYMENT.md)。
 
+**[组码排除使用教程](docs/DEPLOYMENT.md#组码排除)** · [下载独立离线版](https://github.com/nbbk/lottery-4d-quant/releases/latest/download/Lottery4D-Exclude.html)。在「下一期概率」计算一次即可按排名排除前 N 组，还能叠加粘贴多份普通或合并名单，去重后逐组复制或合并复制剩余结果。
+
 Linux 一键部署会自动选择 x64 或 ARM64 包，并为支持的发行版安装缺失的依赖：
 
 ```bash

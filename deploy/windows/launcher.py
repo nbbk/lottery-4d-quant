@@ -153,7 +153,7 @@ def serve(bundle: Path, data: Path, database: Path, port: int, no_browser: bool,
         app.router.routes[:] = [
             route for route in app.router.routes if getattr(route, "path", None) != "/"
         ]
-        for route in ("/", "/data", "/backtests", "/replay", "/methodology", "/settings", "/login", "/probabilities"):
+        for route in ("/", "/data", "/backtests", "/replay", "/methodology", "/settings", "/login", "/probabilities", "/exclude"):
             app.add_api_route(route, index, include_in_schema=False)
         app.mount("/assets", StaticFiles(directory=web / "assets"), name="frontend")
         server = Server(

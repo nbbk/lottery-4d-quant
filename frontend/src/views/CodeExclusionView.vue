@@ -71,7 +71,7 @@ async function copy(merged: boolean) {
       </div>
       <p v-if="imported && recent?.title" class="hint">{{ recent.title }} · 已带入完整前 {{ result.source.codes.size }} 组</p>
       <p v-else-if="imported" class="hint">已带入最近{{ recent?.exclusion ? '两次' : '一次' }}的组码，可直接修改或重新粘贴。</p>
-      <p>普通组码与合并组码可以混贴，用换行、空格或逗号分隔。只排除完全相同的组码，重复项只算一次。</p>
+      <p>两栏都可混贴普通码和合并码，支持换行、空格、逗号或反斜杠分隔。合并码先展开，再逐组比对，重复项只算一次。</p>
       <div class="rank-box">
         <div class="actions">
           <strong>排除前几组</strong>
@@ -101,7 +101,7 @@ async function copy(merged: boolean) {
               <button v-else class="link" @click="item.text = ''">清空排除</button>
             </div>
             <textarea :id="'exclude-' + item.id" v-model="item.text" :rows="exclusions.length > 1 ? 4 : 8"
-              spellcheck="false" placeholder="粘贴不要的组码，可一次粘贴多份&#10;8XX25" />
+              spellcheck="false" placeholder="粘贴不要的组码，可一次粘贴多份&#10;0123456789XX4&#10;2XX0125678" />
           </div>
           <button class="add" @click="addList">＋ 添加排除名单</button>
         </div>

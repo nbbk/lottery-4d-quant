@@ -5,6 +5,30 @@ import { compactCodes } from '../src/utils/compactCodes.ts'
 import { clearRecentCodes, recentCodes, rememberCodes, sendRanking } from '../src/utils/recentCodes.ts'
 
 const sample = ['8XX4','2XX4','9XX4','0XX4','8XX2','6XX4','4XX4','3XX4','8XX5']
+test('seven merged rows expand to exactly 36 exclusions with or without literal backslashes', () => {
+  const lines = ['0123456789XX4', '2XX0125678', '9XX0125678', '1XX02678', '045XX6', '5XX05', '03XX7']
+  const universe = Array.from({length: 100}, (_, i) => Math.floor(i / 10) + 'XX' + (i % 10))
+  // Expected tails for each first digit, enumerated independently of the parser.
+  const tails = ['467','024678','01245678','47','46','0456','4','4','4','01245678']
+  const excluded = universe.filter(code => tails[Number(code[0])].includes(code[3]))
+  assert.equal(excluded.length, 36)
+  const kept = universe.filter(code => !excluded.includes(code)).slice(0, 36)
+  const source = excluded.concat(kept)
+  for (const separator of ['\n', '\\\r\n', '\\\n', '\\']) {
+    const text = lines.join(separator)
+    for (const original of [source.join('\n'), compactCodes(source)]) {
+      const result = subtractCodes(original, [text, '2xx4'])
+      assert.equal(result.error, '')
+      assert.equal(result.duplicates, 1)
+      assert.deepEqual(new Set(result.removed), new Set(excluded))
+      assert.deepEqual(new Set(result.kept), new Set(kept))
+      const merged = compactCodes(result.kept)
+      assert.doesNotMatch(merged, /[x\\]/)
+      assert.deepEqual(parseCodes(merged).codes, new Set(kept))
+    }
+    assert.deepEqual(subtractCodes(text, ['0123456789XX4']).kept.length, 26)
+  }
+})
 test('manual combinations, partial matches, duplicates and formatting', () => {
   const merged = '0234689XX4\n8XX25'
   assert.equal(compactCodes(sample), merged)

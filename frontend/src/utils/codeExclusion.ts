@@ -17,7 +17,8 @@ export function parseCodes(text: string) {
   let layout = ''
   let error = ''
   for (const [index, line] of text.split(/\r\n?|\n/).entries()) {
-    for (const token of line.toUpperCase().split(/[\s,，、;；]+/).filter(Boolean)) {
+    // A pasted list can use literal backslashes as line separators.
+    for (const token of line.toUpperCase().split(/[\s,，、;；\\]+/).filter(Boolean)) {
       for (const code of expand(token)) {
         const shape = code.replace(/\d/g, 'D')
         if (!layouts.has(shape)) error = '无法识别「' + token.slice(0, 24) + '」'

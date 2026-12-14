@@ -3,6 +3,7 @@
 import argparse
 import html
 import json
+import shutil
 from pathlib import Path
 
 EXAMPLE = {
@@ -21,6 +22,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--version", default="local")
+    parser.add_argument("--tool-dir", type=Path, help="Built exclusion tool assets for Pages")
     parser.add_argument("--summary", type=Path)
     parser.add_argument("--data-date", help="Data cutoff shown in the report")
     args = parser.parse_args()
@@ -39,6 +41,13 @@ def main() -> None:
     version = html.escape(args.version)
     conclusion = html.escape(summary["conclusion"])
     args.output.mkdir(parents=True, exist_ok=True)
+    tool_link = ""
+    scripts = ""
+    if args.tool_dir:
+        for filename in ("exclude.html", "exclude.js", "exclude.css"):
+            shutil.copyfile(args.tool_dir / filename, args.output / filename)
+        tool_link = '<a href="exclude.html">打开组码排除</a> · '
+        scripts = "script-src 'self'; "
     (args.output / "index.html").write_text(
         f"""<!doctype html>
 <html lang="zh-CN">
@@ -54,7 +63,7 @@ def main() -> None:
   <thead><tr><th scope="col">候选空间</th><th scope="col">Top-K</th><th scope="col">命中期数</th>
   <th scope="col">覆盖率</th><th scope="col">随机基准</th><th scope="col">多重检验</th></tr></thead>
   <tbody>{''.join(rows)}</tbody></table></div>
-  <p><a href="https://github.com/nbbk/lottery-4d-quant/releases">下载研究工具</a> ·
+  <p>{tool_link}<a href="https://github.com/nbbk/lottery-4d-quant/releases">下载研究工具</a> ·
   <a href="https://github.com/nbbk/lottery-4d-quant/blob/main/docs/METHODOLOGY.md">回测方法</a></p>
 </main>
 </html>
@@ -80,7 +89,7 @@ a { color: #12665b; }
     (args.output / "_headers").write_text(
         "/*\n  X-Content-Type-Options: nosniff\n"
         "  Referrer-Policy: no-referrer\n"
-        "  Content-Security-Policy: default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'\n",
+        f"  Content-Security-Policy: default-src 'none'; {scripts}style-src 'self'; base-uri 'none'; frame-ancestors 'none'\n",
         encoding="utf-8",
     )
 
