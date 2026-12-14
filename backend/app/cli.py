@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from app.core.enums import DEFAULT_K_VALUES, CollectorMode, Game
+from app.core.enums import ALL_K_VALUES, CollectorMode, Game
 from app.db.session import get_session_factory
 from app.models import Draw
 from app.services.backtest import create_backtest_job, process_backtest_job
@@ -112,7 +112,7 @@ def cmd_replay(args: argparse.Namespace) -> int:
             model_name=args.model,
             parameters=args.parameters,
             min_train_size=args.min_train_size,
-            k_values=DEFAULT_K_VALUES,
+            k_values=ALL_K_VALUES,
         )
     print(json.dumps(result, ensure_ascii=False, default=str, indent=2))
     return 0
@@ -128,7 +128,7 @@ def cmd_backtest(args: argparse.Namespace) -> int:
             parameters=args.parameters,
             min_train_size=args.min_train_size,
             max_targets=args.max_targets,
-            k_values=DEFAULT_K_VALUES,
+            k_values=ALL_K_VALUES,
         )
         job = process_backtest_job(session, job.id)
         print(

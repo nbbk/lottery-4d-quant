@@ -8,6 +8,7 @@ import { gameName, maskName, modelName, percent } from '@/utils/format'
 import { ensembleHelp, modelHelp, researchHelp } from '@/utils/help'
 import HelpPopover from '@/components/HelpPopover.vue'
 import { compactCodes } from '@/utils/compactCodes'
+import { tiersFor } from '@/utils/tiers'
 
 interface Summary {
   last_issue: string
@@ -37,7 +38,6 @@ interface ModelRecommendations {
 }
 
 const masks = ['HT', 'T123', 'T124', 'T134', 'T234', 'EXACT4']
-const groupSizes = [1, 3, 6, 9, 18, 36, 72]
 const filters = reactive({ game: 'qxc', model: 'bayesian_position' })
 const summary = ref<Summary | null>(null)
 const submitted = ref<typeof filters | null>(null)
@@ -45,6 +45,10 @@ const loading = ref(false)
 const error = ref('')
 const groupMask = ref('HT')
 const groupK = ref(9)
+const groupSizes = computed(() => tiersFor(groupMask.value))
+watch(groupSizes, (sizes) => {
+  if (!sizes.includes(groupK.value)) groupK.value = 9
+})
 const listSource = ref('ensemble')
 const components = Object.keys(modelHelp)
 const selectedGroup = computed(() => summary.value?.groups.find((group) => group.mask === groupMask.value))
@@ -70,6 +74,10 @@ const selectedRows = computed(() => {
     probability: components.reduce((sum, model) => sum + scores[candidate][model], 0) / components.length,
   }))
 })
+const rankPage = ref(1)
+const pageSize = 100
+watch([selectedRows, groupK, groupMask, listSource], () => { rankPage.value = 1 })
+const visibleRows = computed(() => selectedRows.value.slice((rankPage.value - 1) * pageSize, rankPage.value * pageSize))
 const historicalWindows = computed(() => summary.value?.ensemble_history?.[groupMask.value]?.[groupK.value] ?? [])
 const combinedMass = computed(() => selectedRows.value.reduce((sum, row) => sum + row.probability, 0))
 const copyDialog = ref(false)
@@ -241,7 +249,11 @@ async function download(type: 'data' | 'groups') {
           <el-option v-for="m in ['ensemble', ...components]" :key="m" :label="modelName(m)" :value="m" />
         </el-select>
         <p v-if="selectedLevel">{{ maskName(groupMask) }} · 这 {{ selectedLevel.k }} 组的{{ summary.ensemble_history ? '综合估计' : '模型' }}概率合计 {{ percent(combinedMass, 3) }}，同覆盖量随机基准 {{ percent(selectedLevel.baseline, 3) }}。</p>
-        <el-table :data="selectedRows" stripe>
+        <div v-if="selectedRows.length > pageSize" class="group-actions">
+          <el-pagination v-model:current-page="rankPage" :page-size="pageSize" :total="selectedRows.length" layout="prev, pager, next" :pager-count="5" />
+          <span>每页 100 组，复制包含所选全部 {{ selectedRows.length }} 组。</span>
+        </div>
+        <el-table :data="visibleRows" stripe max-height="560">
           <el-table-column prop="rank" label="排名" />
           <el-table-column label="组码"><template #default="s"><span class="number-code">{{ s.row.candidate }}</span></template></el-table-column>
           <el-table-column :label="summary.ensemble_history ? '综合估计概率' : '单组模型概率'"><template #default="s">{{ percent(s.row.probability, 5) }}</template></el-table-column>

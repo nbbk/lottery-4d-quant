@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.core.enums import DEFAULT_K_VALUES, CollectorMode, Game, ModelName, ProbabilityModel
+from app.core.enums import ALL_K_VALUES, CollectorMode, Game, ModelName, ProbabilityModel
 
 
 class ORMModel(BaseModel):
@@ -85,7 +85,7 @@ class BacktestCreate(BaseModel):
     model_name: ProbabilityModel = ModelName.BAYESIAN_POSITION
     parameters: dict[str, Any] = Field(default_factory=dict)
     min_train_size: int = Field(default=500, ge=30, le=10000)
-    k_values: list[int] = Field(default_factory=lambda: list(DEFAULT_K_VALUES))
+    k_values: list[int] = Field(default_factory=lambda: list(ALL_K_VALUES))
     max_targets: int | None = Field(default=None, ge=10, le=20000)
 
     @field_validator("k_values")
@@ -155,7 +155,7 @@ class ReplayRequest(BaseModel):
     model_name: ModelName = ModelName.BAYESIAN_POSITION
     parameters: dict[str, Any] = Field(default_factory=dict)
     min_train_size: int = Field(default=100, ge=30, le=10000)
-    k_values: list[int] = Field(default_factory=lambda: list(DEFAULT_K_VALUES))
+    k_values: list[int] = Field(default_factory=lambda: list(ALL_K_VALUES))
 
     @field_validator("k_values")
     @classmethod

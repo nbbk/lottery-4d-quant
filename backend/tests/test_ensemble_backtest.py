@@ -12,7 +12,7 @@ from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import Session
 
 from app.api.routes.backtests import create_backtest, export_backtest
-from app.core.enums import DEFAULT_K_VALUES, Game, MarketMask
+from app.core.enums import DEFAULT_K_VALUES, Game, MarketMask, market_tiers
 from app.db.base import Base
 from app.models import BacktestJob, BacktestResult, Draw
 from app.quant.markets import actual_rank, market_views
@@ -56,11 +56,11 @@ def test_ensemble_matches_each_historical_prefix_and_exports(game):
         assert job.model_name == "ensemble" and job.parameters == {}
         job = process_backtest_job(session, job.id)
         assert job.status == "succeeded", job.error_message
-        assert len(job.summary["metrics"]) == 6 * len(DEFAULT_K_VALUES)
+        assert len(job.summary["metrics"]) == 6 * len(DEFAULT_K_VALUES) + 4
         results = {
             (r.target_issue, r.mask, r.k): r for r in session.scalars(select(BacktestResult))
         }
-        assert len(results) == 420
+        assert len(results) == 460
         for index, grid in enumerate(
             walk_forward_distributions("ensemble", draws, range(100, 110), {}), 100
         ):
@@ -71,7 +71,7 @@ def test_ensemble_matches_each_historical_prefix_and_exports(game):
             target = draws[index]
             for view in market_views(expected, target.digits):
                 rank = actual_rank(view.values, view.actual_index)
-                for k in DEFAULT_K_VALUES:
+                for k in market_tiers(view.mask):
                     row = results[target.issue, view.mask.value, k]
                     assert row.actual_rank == rank and row.hit == (rank <= k)
                     assert row.selected_probability_mass == pytest.approx(
@@ -87,6 +87,13 @@ def test_ensemble_matches_each_historical_prefix_and_exports(game):
         book = load_workbook(BytesIO(xlsx.body), read_only=True)
         assert "综合四种模型" in book["回测结果"]["A1"].value
         assert book["回测结果"].max_row == 23
+        book.close()
+        xlsx = export_backtest(job.id, session, MarketMask.EXACT4, MarketMask.EXACT4, 1024)
+        book = load_workbook(BytesIO(xlsx.body), read_only=True)
+        assert book["回测结果"].max_row == 27
+        assert book["回测结果"]["A15"].value == 1024
+        assert book["回测结果"]["C15"].value == pytest.approx(0.1024)
+        assert book["命中率排名"].max_row == 49
         book.close()
 
 

@@ -6,6 +6,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api, type ModelRunSummary, type ReplayResult } from '@/services/api'
 import { dateTime, gameName, maskName, modelName, percent } from '@/utils/format'
+import { exactTiers } from '@/utils/tiers'
 
 const form = reactive({ game: 'p5', target_issue: '', model_name: 'bayesian_position', min_train_size: 100, alpha: 1, window: 0, half_life: 120, pair_alpha: 2, pair_weight: 0.2 })
 const issues = ref<Array<{ issue: string; draw_date: string }>>([])
@@ -15,7 +16,6 @@ const historyRuns = ref<ModelRunSummary[]>([])
 const historyLoading = ref(false)
 const historyHasMore = ref(false)
 const activeMask = ref('HT')
-const kValues = [1, 3, 6, 9, 18, 36, 72]
 const activeMarket = computed(() => result.value?.markets.find((market) => market.mask === activeMask.value) ?? null)
 const parameters = computed(() => {
   if (form.model_name === 'uniform') return {}
@@ -47,7 +47,7 @@ async function run() {
   if (!form.target_issue) return ElMessage.warning('请先同步数据并选择历史期号')
   running.value = true
   try {
-    result.value = (await api.post<ReplayResult>('/research/replay', { ...form, parameters: parameters.value, k_values: kValues })).data
+    result.value = (await api.post<ReplayResult>('/research/replay', { ...form, parameters: parameters.value, k_values: exactTiers })).data
     activeMask.value = 'HT'
     await loadHistory()
   } catch (error: any) { ElMessage.error(error?.response?.data?.detail ?? '历史回放失败') }
@@ -93,7 +93,7 @@ onMounted(async () => { await Promise.all([loadIssues(), loadHistory()]) })
         <template v-if="activeMarket">
           <div class="market-header"><div><h2>{{ maskName(activeMarket.mask) }}</h2><p>候选空间 {{ activeMarket.candidate_space }} 组</p></div><div class="actual-rank"><span>真实组合</span><strong>{{ activeMarket.actual_candidate }}</strong><small>模型排名 #{{ activeMarket.actual_rank }}</small></div></div>
           <div class="k-grid">
-            <div v-for="k in kValues" :key="k" :class="['k-card', activeMarket.hit_by_k[String(k)] ? 'hit' : 'miss']">
+            <div v-for="k in Object.keys(activeMarket.hit_by_k)" :key="k" :class="['k-card', activeMarket.hit_by_k[String(k)] ? 'hit' : 'miss']">
               <span>Top {{ k }}</span><strong>{{ activeMarket.hit_by_k[String(k)] ? '覆盖' : '未覆盖' }}</strong><small>随机基准 {{ percent(activeMarket.baseline_by_k[String(k)], 2) }}</small><small>模型概率质量 {{ percent(activeMarket.selected_mass_by_k[String(k)], 2) }}</small>
             </div>
           </div>

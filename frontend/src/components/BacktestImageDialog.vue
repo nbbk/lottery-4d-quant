@@ -12,6 +12,10 @@ const job = props.job
 const total = job.summary!.evaluated_targets
 const mask = ref(props.initialMask)
 const k = ref(props.initialK)
+const tiers = computed(() => job.summary?.k_by_mask?.[mask.value] ?? job.k_values)
+watch(tiers, (values) => {
+  if (!values.includes(k.value)) k.value = values.includes(9) ? 9 : values[0]
+}, { flush: 'sync' })
 const template = ref<Template>('phone')
 const presets = [5, 10, 20, 30, 50, 100].filter((n) => n <= total)
 const range = ref<number | 'custom'>(total >= 10 ? 10 : (presets[0] ?? 'custom'))
@@ -156,7 +160,7 @@ async function copyImage() {
           <label
             >组数
             <select v-model="k" aria-label="图片组数">
-              <option v-for="n in job.k_values" :key="n" :value="n">Top {{ n }}</option>
+              <option v-for="n in tiers" :key="n" :value="n">Top {{ n }}</option>
             </select>
           </label>
           <label

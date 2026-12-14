@@ -81,6 +81,7 @@ export interface BacktestJob {
     metrics: MetricRow[]
     conclusion: string
     evaluated_targets: number
+    k_by_mask?: Record<string, number[]>
     confirmed_signal_count: number
     warning: string
   }

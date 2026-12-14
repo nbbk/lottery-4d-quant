@@ -7,10 +7,10 @@ from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.enums import DEFAULT_K_VALUES, Game, ModelName
+from app.core.enums import ALL_K_VALUES, DEFAULT_K_VALUES, Game, ModelName, market_tiers
 from app.models import Draw, ModelRun, RankingEntry
 from app.quant.markets import (
     MarketView,
@@ -94,7 +94,7 @@ def run_historical_replay(
     model_name: str,
     parameters: dict[str, Any] | None = None,
     min_train_size: int = 100,
-    k_values: Sequence[int] = DEFAULT_K_VALUES,
+    k_values: Sequence[int] = ALL_K_VALUES,
 ) -> dict[str, Any]:
     name = ModelName(model_name)
     rows, target_index = _load_training_rows(session, game.value, target_issue)
@@ -115,7 +115,6 @@ def run_historical_replay(
     normalized_k = sorted({int(k) for k in k_values if int(k) > 0})
     if not normalized_k:
         raise ValueError("k_values must contain at least one positive integer")
-    max_k = max(normalized_k)
 
     run = ModelRun(
         game=game.value,
@@ -134,7 +133,8 @@ def run_historical_replay(
 
     markets: list[dict[str, Any]] = []
     for view in market_views(distribution, target.digits):
-        ranking = top_ranked(view.values, view.labels, max_k)
+        tiers = market_tiers(view.mask, normalized_k)
+        ranking = top_ranked(view.values, view.labels, max(tiers, default=0))
         rank = actual_rank(view.values, view.actual_index)
         actual = actual_candidate(view.mask, target.digits)
         session.add_all(
@@ -151,7 +151,7 @@ def run_historical_replay(
             ]
         )
         markets.append(
-            _market_payload(view, ranking, rank, actual, normalized_k)
+            _market_payload(view, ranking, rank, actual, tiers)
         )
 
     session.commit()
@@ -220,11 +220,18 @@ def get_replay_run(session: Session, run_id: uuid.UUID) -> dict[str, Any]:
     distribution = build_distribution(
         ModelName(run.model_name), training, run.parameters or {}
     )
-    k_values = list(DEFAULT_K_VALUES)
-    max_k = max(k_values)
+    # Existing replays only stored 72 entries. Do not present larger tiers
+    # than the original run recorded.
+    saved_depth = session.scalar(
+        select(func.max(RankingEntry.rank)).where(
+            RankingEntry.model_run_id == run.id, RankingEntry.mask == "EXACT4"
+        )
+    ) or 72
+    available = [k for k in ALL_K_VALUES if k in DEFAULT_K_VALUES or k <= saved_depth]
     markets: list[dict[str, Any]] = []
     for view in market_views(distribution, target.digits):
-        ranking = top_ranked(view.values, view.labels, max_k)
+        k_values = market_tiers(view.mask, available)
+        ranking = top_ranked(view.values, view.labels, max(k_values))
         rank = actual_rank(view.values, view.actual_index)
         actual = actual_candidate(view.mask, target.digits)
         markets.append(_market_payload(view, ranking, rank, actual, k_values))

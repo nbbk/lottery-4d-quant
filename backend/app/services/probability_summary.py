@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.enums import (
-    DEFAULT_K_VALUES, ENSEMBLE_MIN_TRAIN, Game, MarketMask, ModelName, ProbabilityModel, RunStatus,
+    ENSEMBLE_MIN_TRAIN, Game, MarketMask, ModelName, ProbabilityModel, RunStatus, market_tiers,
 )
 from app.models import BacktestJob
 from app.quant.markets import (
@@ -35,7 +35,7 @@ def add_component_lists(groups, components):
     for group in groups:
         mask = MarketMask(group["mask"])
         labels = LABELS[mask]
-        lists = {name: [r.candidate for r in top_ranked(market[mask], labels, 72)]
+        lists = {name: [r.candidate for r in top_ranked(market[mask], labels, max(market_tiers(mask)))]
                  for name, market in markets.items()}
         wanted = {code for codes in lists.values() for code in codes}
         wanted.update(row["candidate"] for row in group["ranking"])
@@ -61,13 +61,14 @@ def ensemble_history(draws: tuple[DrawVector, ...]):
         mask.value: {k: [
             {"n": n, "hits": dict(zip(names, (ranks[-n:, :, j] <= k).sum(axis=0).tolist()))}
             for n in (5, 10, 50, 100, 500, 1000) if n <= len(targets)
-        ] for k in DEFAULT_K_VALUES} for j, mask in enumerate(masks)
+        ] for k in market_tiers(mask)} for j, mask in enumerate(masks)
     }
 
 def summarize_groups(grid) -> list[dict]:
     groups = []
     for mask, values in market_probabilities(grid).items():
-        ranking = top_ranked(values, LABELS[mask], max(DEFAULT_K_VALUES))
+        tiers = market_tiers(mask)
+        ranking = top_ranked(values, LABELS[mask], max(tiers))
         groups.append({
             "mask": mask.value,
             "ranking": [
@@ -80,7 +81,7 @@ def summarize_groups(grid) -> list[dict]:
                     "model_mass": sum(row.probability for row in ranking[:k]),
                     "baseline": baseline_probability(mask, k),
                 }
-                for k in DEFAULT_K_VALUES
+                for k in tiers
             ],
         })
     return groups
@@ -98,18 +99,19 @@ def rank_models(draws: tuple[DrawVector, ...]) -> dict:
     if targets < min_targets:
         return {"targets": 0, "min_draws": min_training + min_targets, "rankings": {}}
 
-    rankings = {mask.value: {k: [] for k in DEFAULT_K_VALUES} for mask in MarketMask}
+    tiers = {mask: market_tiers(mask) for mask in MarketMask}
+    rankings = {mask.value: {k: [] for k in tiers[mask]} for mask in MarketMask}
     indices = range(len(draws) - targets, len(draws))
     for model in ModelName:
-        hits = {mask: [0] * len(DEFAULT_K_VALUES) for mask in MarketMask}
+        hits = {mask: [0] * len(tiers[mask]) for mask in MarketMask}
         distributions = walk_forward_distributions(model, draws, indices, {})
         for index, grid in zip(indices, distributions, strict=True):
             for view in market_views(grid, draws[index].digits):
                 rank = actual_rank(view.values, view.actual_index)
-                for column, k in enumerate(DEFAULT_K_VALUES):
+                for column, k in enumerate(tiers[view.mask]):
                     hits[view.mask][column] += int(rank <= k)
         for mask, counts in hits.items():
-            for k, count in zip(DEFAULT_K_VALUES, counts, strict=True):
+            for k, count in zip(tiers[mask], counts, strict=True):
                 rankings[mask.value][k].append({"model": model.value, "hits": count})
 
     for group_sizes in rankings.values():

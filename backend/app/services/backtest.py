@@ -12,9 +12,11 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.enums import DEFAULT_K_VALUES, ENSEMBLE_MIN_TRAIN, Game, ModelName, RunStatus
+from app.core.enums import (
+    ALL_K_VALUES, ENSEMBLE_MIN_TRAIN, Game, MarketMask, ModelName, RunStatus, market_tiers,
+)
 from app.models import BacktestJob, BacktestResult, Draw
-from app.quant.markets import actual_candidate, actual_rank, market_views, top_ranked
+from app.quant.markets import actual_candidate, actual_rank, market_views
 from app.quant.metrics import MetricAccumulator
 from app.quant.models import build_distribution, walk_forward_distributions
 from app.quant.types import DrawVector
@@ -44,7 +46,7 @@ def create_backtest_job(
     parameters: dict[str, Any] | None,
     min_train_size: int,
     max_targets: int | None,
-    k_values: Sequence[int] = DEFAULT_K_VALUES,
+    k_values: Sequence[int] = ALL_K_VALUES,
 ) -> BacktestJob:
     name = "ensemble" if model_name == "ensemble" else ModelName(model_name)
     normalized_k = _normalize_k_values(k_values)
@@ -216,7 +218,7 @@ def _process_backtest_job(
             for row in draws
         ]
         k_values = _normalize_k_values(job.k_values)
-        max_k = max(k_values)
+        tiers = {mask.value: market_tiers(mask, k_values) for mask in MarketMask}
         accumulators: dict[tuple[str, str, int], MetricAccumulator] = {}
         pending: list[BacktestResult] = []
 
@@ -225,11 +227,15 @@ def _process_backtest_job(
         for completed, (target_index, distribution) in enumerate(targets, start=1):
             target = draws[target_index]
             for view in market_views(distribution, target.digits):
-                ranking = top_ranked(view.values, view.labels, max_k)
-                cumulative = np.cumsum([item.probability for item in ranking])
+                levels = tiers[view.mask.value]
+                if not levels:
+                    continue
+                # Tied candidates have the same mass. Only the actual rank needs
+                # the stable label tie-break, not thousands of ranking objects.
+                cumulative = np.cumsum(np.sort(view.values)[::-1][:max(levels)])
                 rank = actual_rank(view.values, view.actual_index)
                 actual = actual_candidate(view.mask, target.digits)
-                for k in k_values:
+                for k in levels:
                     effective_k = min(k, view.candidate_space)
                     baseline = effective_k / view.candidate_space
                     selected_mass = float(cumulative[effective_k - 1])
@@ -303,6 +309,7 @@ def _process_backtest_job(
             "target_start": draws[target_indices[0]].draw_date.isoformat(),
             "target_end": draws[target_indices[-1]].draw_date.isoformat(),
             "evaluated_targets": len(target_indices),
+            "k_by_mask": tiers,
             "metric_count": len(metric_rows),
             "confirmed_signal_count": confirmed,
             "bonferroni_alpha": bonferroni_alpha,

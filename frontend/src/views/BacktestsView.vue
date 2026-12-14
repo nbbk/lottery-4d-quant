@@ -2,6 +2,7 @@
 import HelpPopover from '@/components/HelpPopover.vue'
 import { ensembleHelp, modelHelp, researchHelp } from '@/utils/help'
 import { useRoute } from 'vue-router'
+import { exactTiers } from '@/utils/tiers'
 import { VideoPlay } from '@element-plus/icons-vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -59,6 +60,10 @@ const resultsTotal = ref(0)
 const resultsLoading = ref(false)
 const resultsMask = ref('HT')
 const resultsK = ref(1)
+const resultTiers = computed(() => detail.value?.summary?.k_by_mask?.[resultsMask.value] ?? detail.value?.k_values ?? [])
+watch(resultTiers, (tiers) => {
+  if (tiers.length && !tiers.includes(resultsK.value)) resultsK.value = tiers.includes(9) ? 9 : tiers[0]
+}, { flush: 'sync' })
 const exporting = ref(false)
 const imageOpen = ref(false)
 watch(detailOpen, (open) => { if (!open) imageOpen.value = false })
@@ -151,7 +156,7 @@ watch([resultsJob, resultsMask, resultsK], () => { void loadResults(true) })
 async function create() {
   creating.value = true
   try {
-    await api.post('/backtests', { game: form.game, model_name: form.model_name, parameters: parameters.value, min_train_size: form.min_train_size, max_targets: form.max_targets ?? null, k_values: [1, 3, 6, 9, 18, 36, 72] })
+    await api.post('/backtests', { game: form.game, model_name: form.model_name, parameters: parameters.value, min_train_size: form.min_train_size, max_targets: form.max_targets ?? null, k_values: exactTiers })
     ElMessage.success('回测任务已进入队列')
     await load()
   } catch (error: any) { ElMessage.error(error?.response?.data?.detail ?? '创建失败') }
@@ -196,7 +201,7 @@ onBeforeUnmount(() => timer && window.clearInterval(timer))
     </section>
 
     <section class="surface-panel">
-      <div class="section-heading"><div><h2>任务记录</h2><p>固定层级：72 / 36 / 18 / 9 / 6 / 3 / 1</p></div></div>
+      <div class="section-heading"><div><h2>任务记录</h2><p>所有定位支持 1、3、6、9、18、36、72 组。四字定位另有 128、256、512、1024 组。</p></div></div>
       <el-table :data="jobs" stripe @row-click="openDetail">
         <el-table-column label="彩种" width="90"><template #default="s">{{ gameName(s.row.game) }}</template></el-table-column>
         <el-table-column label="模型" min-width="170"><template #default="s">{{ modelName(s.row.model_name) }}</template></el-table-column>
@@ -224,6 +229,7 @@ onBeforeUnmount(() => timer && window.clearInterval(timer))
       <el-alert v-if="detail.status === 'failed'" :title="detail.error_message ?? '任务失败'" type="error" show-icon :closable="false" />
       <div v-if="detail.status === 'failed'" style="margin: 12px 0"><el-button type="primary" :loading="rerunning" @click="rerun(detail)">重跑该任务</el-button></div>
       <template v-if="detail.summary">
+        <el-alert v-if="!detail.k_values.includes(1024)" type="info" :closable="false" title="此任务未计算全部四字档位。新建回测后可查看四字 Top 128 至 Top 1024 的结果。" />
         <div class="mask-switch"><el-radio-group v-model="selectedMask" size="small"><el-radio-button v-for="mask in ['HT','T123','T124','T134','T234','EXACT4']" :key="mask" :value="mask">{{ mask }}</el-radio-button></el-radio-group><span>{{ maskName(selectedMask) }}</span></div>
         <LiftChart :rows="chartRows" />
         <el-table :data="chartRows" stripe>
@@ -247,7 +253,7 @@ onBeforeUnmount(() => timer && window.clearInterval(timer))
             <el-button type="primary" @click="imageOpen = true">生成图片</el-button>
           </div>
         </div>
-        <div class="mask-switch"><el-radio-group v-model="resultsMask" size="small"><el-radio-button v-for="mask in ['HT','T123','T124','T134','T234','EXACT4']" :key="mask" :value="mask">{{ mask }}</el-radio-button></el-radio-group><el-select v-model="resultsK" style="width: 110px"><el-option v-for="k in detail.k_values" :key="k" :label="`Top ${k}`" :value="k" /></el-select><span>{{ maskName(resultsMask) }}</span></div>
+        <div class="mask-switch"><el-radio-group v-model="resultsMask" size="small"><el-radio-button v-for="mask in ['HT','T123','T124','T134','T234','EXACT4']" :key="mask" :value="mask">{{ mask }}</el-radio-button></el-radio-group><el-select v-model="resultsK" style="width: 140px"><el-option v-for="k in resultTiers" :key="k" :label="`Top ${k}`" :value="k" /></el-select><span>{{ maskName(resultsMask) }}</span></div>
         <p>Excel 包含 {{ selectedMask }} 各档汇总、{{ resultsMask }} Top {{ resultsK }} 全部期次和各定位命中率排名，无需加载更多。</p>
         <p>每行是一期开奖结果。实际排名 ≤ Top-K 就算覆盖。<HelpPopover title="怎样看逐期结果" :text="researchHelp.topK" /></p>
         <el-table v-loading="resultsLoading" :data="results" stripe max-height="480">

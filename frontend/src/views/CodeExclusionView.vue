@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { compactCodes } from '@/utils/compactCodes'
 import { subtractCodes } from '@/utils/codeExclusion'
 import { clearRecentCodes, recentCodes } from '@/utils/recentCodes'
+import { standardTiers, exactTiers } from '@/utils/tiers'
 
 const recent = recentCodes()
 const source = ref(recent?.source ?? '')
@@ -75,7 +76,7 @@ async function copy(merged: boolean) {
       <div class="rank-box">
         <div class="actions">
           <strong>排除前几组</strong>
-          <button v-for="n in [0, 1, 3, 6, 9, 18, 36, 72]" :key="n"
+          <button v-for="n in [0, ...(result.source.layout === 'DDDD' ? exactTiers : standardTiers)]" :key="n"
             :aria-pressed="count === n" :disabled="n > result.source.codes.size" @click="skip = String(n)">
             {{ n || '不排除' }}
           </button>

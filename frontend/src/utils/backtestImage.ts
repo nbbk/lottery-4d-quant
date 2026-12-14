@@ -49,7 +49,8 @@ export function layoutPoster(options: Poster, history: BacktestResult[]) {
   const plan = pagePlan(total, limit, page, template)
   const metrics = summary.metrics.filter((m) => m.mask === mask).sort((a, b) => a.k - b.k)
   const metric = metrics.find((m) => m.k === k)
-  if (!metric || metrics.length !== job.k_values.length || metrics.some((m) => m.n !== total))
+  const tiers = summary.k_by_mask?.[mask] ?? job.k_values
+  if (!metric || metrics.length !== tiers.length || metrics.some((m, i) => m.n !== total || m.k !== tiers[i]))
     throw new Error('所选定位或档位的回测汇总不完整')
   const expected = Math.min(plan.query, total - plan.offset)
   if (

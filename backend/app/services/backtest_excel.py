@@ -159,9 +159,10 @@ def build_report(
     summary = job.summary or {}
     metrics = summary.get("metrics", [])
     count = summary.get("evaluated_targets", 0)
-    expected = {(m.value, tier) for m in MarketMask for tier in job.k_values}
+    tiers = summary.get("k_by_mask", {})
+    expected = {(m.value, tier) for m in MarketMask for tier in tiers.get(m.value, job.k_values)}
     actual = {(m["mask"], m["k"]) for m in metrics if m["n"] == count}
-    if not count or actual != expected or len(metrics) != len(expected):
+    if not count or actual != expected or len(metrics) != len(expected) or (mask, k) not in actual:
         raise ValueError("Incomplete summary")
     metrics = sorted(metrics, key=lambda m: (m["k"], -m["hit_rate"], m["mask"]))
     chosen = next(m for m in metrics if m["mask"] == mask and m["k"] == k)

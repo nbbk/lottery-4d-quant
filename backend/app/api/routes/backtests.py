@@ -87,7 +87,8 @@ def export_backtest(
     job = get_backtest(job_id, session)
     if job.status != RunStatus.SUCCEEDED.value or not job.summary:
         raise HTTPException(409, "只能导出已成功完成的回测。")
-    if k not in job.k_values:
+    tiers = job.summary.get("k_by_mask", {})
+    if k not in tiers.get(mask.value, job.k_values) or not tiers.get(summary_mask.value, job.k_values):
         raise HTTPException(422, "此任务未计算所选 Top-K。")
     rows = session.scalars(
         select(BacktestResult)
