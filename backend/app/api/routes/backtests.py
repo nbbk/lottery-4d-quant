@@ -1,12 +1,12 @@
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlalchemy import delete, select, update
 
 from app.api.deps import DbSession, require_admin
 from app.core.config import settings
 from app.core.enums import MarketMask, RunStatus
-from sqlalchemy import delete, update
-from app.models import BacktestJob
+from app.models import BacktestJob, BacktestResult
 from app.schemas.common import (
     BacktestCreate,
     BacktestJobOut,
@@ -18,6 +18,7 @@ from app.services.backtest import (
     list_backtest_results,
     process_backtest_job,
 )
+from app.services.backtest_excel import build_report
 
 router = APIRouter(prefix="/backtests", tags=["backtests"])
 
@@ -73,6 +74,46 @@ def get_backtest_results(
         mask=mask.value if mask else None, k=k, newest=newest,
     )
     return {"items": items, "total": total, "limit": limit, "offset": offset}
+
+
+@router.get("/{job_id}/export.xlsx", response_class=Response)
+def export_backtest(
+    job_id: uuid.UUID,
+    session: DbSession,
+    summary_mask: MarketMask,
+    mask: MarketMask,
+    k: int = Query(ge=1, le=10_000),
+):
+    job = get_backtest(job_id, session)
+    if job.status != RunStatus.SUCCEEDED.value or not job.summary:
+        raise HTTPException(409, "只能导出已成功完成的回测。")
+    if k not in job.k_values:
+        raise HTTPException(422, "此任务未计算所选 Top-K。")
+    rows = session.scalars(
+        select(BacktestResult)
+        .where(
+            BacktestResult.job_id == job_id,
+            BacktestResult.mask == mask.value,
+            BacktestResult.k == k,
+        )
+        .order_by(BacktestResult.target_date.desc(), BacktestResult.target_issue.desc())
+        .execution_options(yield_per=500)
+    )
+    try:
+        report = build_report(job, summary_mask.value, mask.value, k, rows)
+    except ValueError as exc:
+        raise HTTPException(409, "回测汇总和明细不完整或不一致，请重新回测。") from exc
+    finally:
+        rows.close()
+    filename = f"backtest-{job_id}-{summary_mask.value}-{mask.value}-top{k}.xlsx"
+    return Response(
+        report,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "private, no-store",
+        },
+    )
 
 
 @router.post(

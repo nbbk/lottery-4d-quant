@@ -6,6 +6,8 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api, type BacktestJob, type BacktestResult, type BacktestResultList, type MetricRow } from '@/services/api'
 import { dateTime, gameName, maskName, modelName, percent } from '@/utils/format'
+import StatusTag from '@/components/StatusTag.vue'
+import LiftChart from '@/components/LiftChart.vue'
 
 function downloadSummary(job: BacktestJob) {
   if (!job.summary) return
@@ -17,15 +19,17 @@ function downloadSummary(job: BacktestJob) {
     k_values: job.k_values,
     min_train_size: job.min_train_size,
   }, null, 2)], { type: 'application/json' })
+  download(file, `backtest-${job.id}.json`)
+}
+
+function download(file: Blob, filename: string) {
   const url = URL.createObjectURL(file)
   const link = document.createElement('a')
   link.href = url
-  link.download = `backtest-${job.id}.json`
+  link.download = filename
   link.click()
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
-import StatusTag from '@/components/StatusTag.vue'
-import LiftChart from '@/components/LiftChart.vue'
 
 const form = reactive({ game: 'p5', model_name: 'bayesian_position', min_train_size: 500, max_targets: 100 as number | undefined, alpha: 1, window: 0, half_life: 120, pair_alpha: 2, pair_weight: 0.2 })
 const jobs = ref<BacktestJob[]>([])
@@ -41,6 +45,27 @@ const resultsTotal = ref(0)
 const resultsLoading = ref(false)
 const resultsMask = ref('HT')
 const resultsK = ref(1)
+const exporting = ref(false)
+
+async function downloadExcel(job: BacktestJob) {
+  if (exporting.value) return
+  const params = { summary_mask: selectedMask.value, mask: resultsMask.value, k: resultsK.value }
+  exporting.value = true
+  try {
+    const { data } = await api.get<Blob>(`/backtests/${job.id}/export.xlsx`, {
+      params, responseType: 'blob', timeout: 120000,
+    })
+    const name = ['回测', gameName(job.game), modelName(job.model_name), params.summary_mask,
+      params.mask, `Top${params.k}`, job.id.slice(0, 8)].join('-')
+    download(data, `${name}.xlsx`)
+  } catch (error) {
+    const body = (error as { response?: { data?: Blob } }).response?.data
+    const info = body instanceof Blob ? await body.text().then(JSON.parse).catch(() => null) : null
+    ElMessage.error(typeof info?.detail === 'string' ? info.detail : 'Excel 导出失败，请检查登录状态和网络后重试。')
+  } finally {
+    exporting.value = false
+  }
+}
 const resultsHasMore = computed(() => results.value.length < resultsTotal.value)
 const resultsJob = computed(() => detailOpen.value && detail.value?.status === 'succeeded' ? detail.value.id : null)
 let resultRequest: AbortController | undefined
@@ -198,8 +223,12 @@ onBeforeUnmount(() => timer && window.clearInterval(timer))
         </el-table>
       </template>
       <template v-if="detail.status === 'succeeded'">
-        <div class="section-heading"><div><h2>逐期结果</h2><p>已加载 {{ results.length }} / 共 {{ resultsTotal }} 条（全部 mask / K，筛选只影响当前显示）</p></div></div>
+        <div class="section-heading">
+          <div><h2>逐期结果</h2><p>当前筛选已加载 {{ results.length }} / 共 {{ resultsTotal }} 条</p></div>
+          <el-button v-if="detail.summary" type="primary" :loading="exporting" @click="downloadExcel(detail)">导出 Excel</el-button>
+        </div>
         <div class="mask-switch"><el-radio-group v-model="resultsMask" size="small"><el-radio-button v-for="mask in ['HT','T123','T124','T134','T234','EXACT4']" :key="mask" :value="mask">{{ mask }}</el-radio-button></el-radio-group><el-select v-model="resultsK" style="width: 110px"><el-option v-for="k in detail.k_values" :key="k" :label="`Top ${k}`" :value="k" /></el-select><span>{{ maskName(resultsMask) }}</span></div>
+        <p>Excel 包含 {{ selectedMask }} 各档汇总、{{ resultsMask }} Top {{ resultsK }} 全部期次和各定位命中率排名，无需加载更多。</p>
         <p>每行是一期开奖结果。实际排名 ≤ Top-K 就算覆盖。<HelpPopover title="怎样看逐期结果" :text="researchHelp.topK" /></p>
         <el-table v-loading="resultsLoading" :data="results" stripe max-height="480">
           <el-table-column prop="target_issue" label="目标期" width="110" />
