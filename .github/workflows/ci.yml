@@ -71,9 +71,9 @@ jobs:
           node-version: "22"
       - name: Install frontend
         run: npm ci --no-audit --no-fund
-      - name: Test code exclusion and offline build
+      - name: Test code exclusion, backtest posters and offline build
         run: |
-          node --experimental-strip-types --test tests/exclusion.test.mjs
+          node --experimental-strip-types --test tests/exclusion.test.mjs tests/backtestImage.test.mjs
           node scripts/build-exclusion.mjs
       - name: Type-check and build
         run: npm run build

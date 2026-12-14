@@ -8,6 +8,7 @@ import { api, type BacktestJob, type BacktestResult, type BacktestResultList, ty
 import { dateTime, gameName, maskName, modelName, percent } from '@/utils/format'
 import StatusTag from '@/components/StatusTag.vue'
 import LiftChart from '@/components/LiftChart.vue'
+import BacktestImageDialog from '@/components/BacktestImageDialog.vue'
 
 function downloadSummary(job: BacktestJob) {
   if (!job.summary) return
@@ -46,6 +47,8 @@ const resultsLoading = ref(false)
 const resultsMask = ref('HT')
 const resultsK = ref(1)
 const exporting = ref(false)
+const imageOpen = ref(false)
+watch(detailOpen, (open) => { if (!open) imageOpen.value = false })
 
 async function downloadExcel(job: BacktestJob) {
   if (exporting.value) return
@@ -223,9 +226,12 @@ onBeforeUnmount(() => timer && window.clearInterval(timer))
         </el-table>
       </template>
       <template v-if="detail.status === 'succeeded'">
-        <div class="section-heading">
+        <div class="section-heading result-heading">
           <div><h2>逐期结果</h2><p>当前筛选已加载 {{ results.length }} / 共 {{ resultsTotal }} 条</p></div>
-          <el-button v-if="detail.summary" type="primary" :loading="exporting" @click="downloadExcel(detail)">导出 Excel</el-button>
+          <div v-if="detail.summary">
+            <el-button :loading="exporting" @click="downloadExcel(detail)">导出 Excel</el-button>
+            <el-button type="primary" @click="imageOpen = true">生成图片</el-button>
+          </div>
         </div>
         <div class="mask-switch"><el-radio-group v-model="resultsMask" size="small"><el-radio-button v-for="mask in ['HT','T123','T124','T134','T234','EXACT4']" :key="mask" :value="mask">{{ mask }}</el-radio-button></el-radio-group><el-select v-model="resultsK" style="width: 110px"><el-option v-for="k in detail.k_values" :key="k" :label="`Top ${k}`" :value="k" /></el-select><span>{{ maskName(resultsMask) }}</span></div>
         <p>Excel 包含 {{ selectedMask }} 各档汇总、{{ resultsMask }} Top {{ resultsK }} 全部期次和各定位命中率排名，无需加载更多。</p>
@@ -234,9 +240,15 @@ onBeforeUnmount(() => timer && window.clearInterval(timer))
           <el-table-column prop="target_issue" label="目标期" width="110" />
           <el-table-column prop="target_date" label="日期" width="120" />
           <el-table-column prop="market" label="市场" width="100" />
-          <el-table-column label="命中" width="90"><template #default="s"><el-tag :type="s.row.hit ? 'success' : 'info'" effect="plain">{{ s.row.hit ? '命中' : '未中' }}</el-tag></template></el-table-column>
-          <el-table-column prop="actual_candidate" label="实际组合" width="120" />
-          <el-table-column prop="actual_rank" label="实际排名" width="110" />
+          <el-table-column label="命中" width="100" align="center"><template #default="s">
+            <strong class="result-hit" :class="{ missed: !s.row.hit }">{{ s.row.hit ? '✓ 命中' : '× 未中' }}</strong>
+          </template></el-table-column>
+          <el-table-column prop="actual_candidate" label="实际组合" width="120" align="center"><template #default="s">
+            <strong class="result-code">{{ s.row.actual_candidate }}</strong>
+          </template></el-table-column>
+          <el-table-column prop="actual_rank" label="实际排名" width="110" align="center"><template #default="s">
+            <strong class="result-rank">{{ s.row.actual_rank }}</strong>
+          </template></el-table-column>
           <el-table-column label="随机基准" width="110"><template #default="s">{{ percent(s.row.baseline_probability, 3) }}</template></el-table-column>
           <el-table-column label="选中概率质量" width="130"><template #default="s">{{ percent(s.row.selected_probability_mass, 3) }}</template></el-table-column>
         </el-table>
@@ -246,4 +258,14 @@ onBeforeUnmount(() => timer && window.clearInterval(timer))
       <el-empty v-if="!detail.summary && detail.status !== 'failed'" description="任务尚未完成" />
     </template>
   </el-drawer>
+  <BacktestImageDialog v-if="imageOpen && detail?.summary" :job="detail" :initial-mask="resultsMask" :initial-k="resultsK" @close="imageOpen = false" />
 </template>
+
+<style scoped>
+.result-heading, .mask-switch { flex-wrap: wrap; gap: 10px; }
+.result-hit, .result-code { display: inline-block; padding: 2px 9px; border-radius: 6px; }
+.result-hit { background: #d8f7e9; color: #057456; }
+.result-hit.missed { background: #ffe8e3; color: #b13528; }
+.result-code { background: #eaf2ff; color: #1b52c5; font: bold 16px/23px monospace; letter-spacing: 2px; }
+.result-rank { color: #6142b9; font-size: 17px; font-variant-numeric: tabular-nums; }
+</style>
