@@ -13,19 +13,26 @@ from app.services.probability_summary import (
 )
 
 
+def expected_tiers(mask):
+    if mask == "HT":
+        return DEFAULT_K_VALUES
+    return DEFAULT_K_VALUES + (128, 256, 512) + ((1024,) if mask == "EXACT4" else ())
+
+
 def test_probability_groups_have_nested_sizes_by_mask() -> None:
     grid = np.full((10, 10, 10, 10), 0.0001)
     groups = summarize_groups(grid)
     assert {group["mask"] for group in groups} == {mask.value for mask in MarketMask}
     for group in groups:
         ranking = group["ranking"]
-        levels = list(DEFAULT_K_VALUES) + (
-            [128, 256, 512, 1024] if group["mask"] == "EXACT4" else []
-        )
+        levels = list(expected_tiers(group["mask"]))
         assert len(ranking) == levels[-1]
         assert len({row["candidate"] for row in ranking}) == levels[-1]
         assert [row["rank"] for row in ranking] == list(range(1, levels[-1] + 1))
         assert [row["k"] for row in group["levels"]] == levels
+        if group["mask"].startswith("T"):
+            assert ranking[-1]["candidate"].replace("X", "") == "511"
+            assert [row["baseline"] for row in group["levels"][-3:]] == [0.128, 0.256, 0.512]
         for level in group["levels"]:
             assert np.isclose(
                 level["baseline"], level["k"] / MARKET_SPACE_SIZE[MarketMask(group["mask"])]
@@ -49,9 +56,7 @@ def test_model_rankings_use_only_eligible_draws_and_keep_ties() -> None:
     assert result["end"] == draws[-1].draw_date.isoformat()
     assert set(result["rankings"]) == {mask.value for mask in MarketMask}
     for mask, levels in result["rankings"].items():
-        assert tuple(levels) == DEFAULT_K_VALUES + (
-            (128, 256, 512, 1024) if mask == "EXACT4" else ()
-        )
+        assert tuple(levels) == expected_tiers(mask)
         for models in levels.values():
             assert {row["model"] for row in models} == {model.value for model in ModelName}
             assert [row["hits"] for row in models] == [100, 100, 100, 0]
@@ -66,7 +71,7 @@ def test_ensemble_compares_identical_codes_and_uses_only_eligible_windows() -> N
     history = ensemble_history(draws)
     for group in groups:
         for source, codes in group["component_lists"].items():
-            assert len(codes) == len(set(codes)) == (1024 if group["mask"] == "EXACT4" else 72)
+            assert len(codes) == len(set(codes)) == expected_tiers(group["mask"])[-1]
             assert all(source in group["scores"][code] for code in codes)
         for row in group["ranking"]:
             assert np.isclose(

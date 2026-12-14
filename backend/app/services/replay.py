@@ -10,7 +10,7 @@ import numpy as np
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.enums import ALL_K_VALUES, DEFAULT_K_VALUES, Game, ModelName, market_tiers
+from app.core.enums import ALL_K_VALUES, Game, ModelName, market_tiers
 from app.models import Draw, ModelRun, RankingEntry
 from app.quant.markets import (
     MarketView,
@@ -220,18 +220,17 @@ def get_replay_run(session: Session, run_id: uuid.UUID) -> dict[str, Any]:
     distribution = build_distribution(
         ModelName(run.model_name), training, run.parameters or {}
     )
-    # Existing replays only stored 72 entries. Do not present larger tiers
-    # than the original run recorded.
-    saved_depth = session.scalar(
-        select(func.max(RankingEntry.rank)).where(
-            RankingEntry.model_run_id == run.id, RankingEntry.mask == "EXACT4"
-        )
-    ) or 72
-    available = [k for k in ALL_K_VALUES if k in DEFAULT_K_VALUES or k <= saved_depth]
+    # A previous release stored 1024 exact codes but only 72 per triple.
+    saved_depths = dict(session.execute(
+        select(RankingEntry.mask, func.max(RankingEntry.rank))
+        .where(RankingEntry.model_run_id == run.id)
+        .group_by(RankingEntry.mask)
+    ).all())
     markets: list[dict[str, Any]] = []
     for view in market_views(distribution, target.digits):
-        k_values = market_tiers(view.mask, available)
-        ranking = top_ranked(view.values, view.labels, max(k_values))
+        depth = saved_depths.get(view.mask.value, 0)
+        k_values = [k for k in market_tiers(view.mask) if k <= depth]
+        ranking = top_ranked(view.values, view.labels, depth)
         rank = actual_rank(view.values, view.actual_index)
         actual = actual_candidate(view.mask, target.digits)
         markets.append(_market_payload(view, ranking, rank, actual, k_values))

@@ -81,7 +81,8 @@ target = draws[t]
 
 ```text
 Top1 ⊂ Top3 ⊂ Top6 ⊂ Top9 ⊂ Top18 ⊂ Top36 ⊂ Top72
-仅 EXACT4 继续扩展为 Top72 ⊂ Top128 ⊂ Top256 ⊂ Top512 ⊂ Top1024
+T123、T124、T134、T234 分别扩展为 Top72 ⊂ Top128 ⊂ Top256 ⊂ Top512
+EXACT4 继续扩展为 Top72 ⊂ Top128 ⊂ Top256 ⊂ Top512 ⊂ Top1024
 ```
 
 ## 指标

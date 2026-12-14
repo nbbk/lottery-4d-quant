@@ -42,17 +42,15 @@ class MarketMask(StrEnum):
 
 
 DEFAULT_K_VALUES: tuple[int, ...] = (1, 3, 6, 9, 18, 36, 72)
-EXACT4_EXTRA = (128, 256, 512, 1024)
-ALL_K_VALUES = DEFAULT_K_VALUES + EXACT4_EXTRA
+TRIPLE_EXTRA = (128, 256, 512)
+ALL_K_VALUES = DEFAULT_K_VALUES + TRIPLE_EXTRA + (1024,)
 
 
 def market_tiers(
     mask: MarketMask, requested: Sequence[int] = ALL_K_VALUES,
 ) -> tuple[int, ...]:
-    """The four extended tiers are exclusive to the 10,000-code space."""
-    if mask == MarketMask.EXACT4:
-        return tuple(requested)
-    return tuple(k for k in requested if k not in EXACT4_EXTRA)
+    """Keep each tier within the number of distinct codes for this mask."""
+    return tuple(k for k in requested if k <= MARKET_SPACE_SIZE[mask])
 
 
 MARKET_SPACE_SIZE: dict[MarketMask, int] = {

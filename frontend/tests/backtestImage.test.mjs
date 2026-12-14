@@ -122,20 +122,23 @@ test('all templates draw current values without losing placeholders and release 
     }
   }
 })
-test('EXACT4 has eleven tiers, other markets and old reports retain seven', async () => {
+test('HT, triples and EXACT4 have 7, 10 and 11 tiers, with old reports preserved', async () => {
   const { tiersFor } = await import('../src/utils/tiers.ts')
   const levels = [1, 3, 6, 9, 18, 36, 72]
   const extended = [...levels, 128, 256, 512, 1024]
   assert.deepEqual(tiersFor('EXACT4'), extended)
-  for (const mask of ['HT','T123','T124','T134','T234']) assert.deepEqual(tiersFor(mask),levels)
+  assert.deepEqual(tiersFor('HT'),levels)
+  for (const mask of ['T123','T124','T134','T234']) assert.deepEqual(tiersFor(mask),extended.slice(0,-1))
   const { options } = example()
   options.template = 'summary'
   options.job.k_values = extended
-  options.job.summary.k_by_mask = { HT: levels, EXACT4: extended }
+  options.job.summary.k_by_mask = { HT: levels, T123: extended.slice(0,-1), EXACT4: extended }
   options.job.summary.metrics = Object.entries(options.job.summary.k_by_mask).flatMap(
     ([mask, tiers]) => tiers.map(k => ({mask, k, n:100}))
   )
   assert.equal(layoutPoster(options,[]).metrics.length,7)
+  assert.equal(layoutPoster({...options,mask:'T123',k:512},[]).metrics.length,10)
+  assert.throws(()=>layoutPoster({...options,mask:'T123',k:1024},[]))
   const exact = { ...options, mask:'EXACT4', k:1024 }
   assert.equal(layoutPoster(exact,[]).metrics.length,11)
   assert.equal(layoutPoster({...exact,template:'full'},example().rows.slice(0,10).map(r=>({
@@ -146,6 +149,22 @@ test('EXACT4 has eleven tiers, other markets and old reports retain seven', asyn
   options.job.summary.metrics = options.job.summary.metrics.filter(m=>m.k<=72)
   options.job.k_values = levels
   assert.equal(layoutPoster({...exact,k:72},[]).metrics.length,7)
+})
+
+test('copy, merge and exclude 512 groups in every triple layout', async () => {
+  const { exclusionTiers } = await import('../src/utils/tiers.ts')
+  const { compactCodes } = await import('../src/utils/compactCodes.ts')
+  const { subtractCodes, parseCodes } = await import('../src/utils/codeExclusion.ts')
+  for (const pos of [0,1,2,3]) {
+    const codes=Array.from({length:512},(_,i)=>{
+      const digits=String(i).padStart(3,'0')
+      return digits.slice(0,pos)+'X'+digits.slice(pos)
+    })
+    const source=codes.join('\n')
+    assert.deepEqual(exclusionTiers(parseCodes(source).layout).slice(-3),[128,256,512])
+    assert.deepEqual(parseCodes(compactCodes(codes)).codes,new Set(codes))
+    assert.deepEqual(subtractCodes(source,[],256).kept,codes.slice(256))
+  }
 })
 
 test('copy and exclude 1024 four-digit codes without losing leading zeros', async () => {

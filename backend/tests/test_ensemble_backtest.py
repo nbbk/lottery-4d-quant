@@ -56,11 +56,11 @@ def test_ensemble_matches_each_historical_prefix_and_exports(game):
         assert job.model_name == "ensemble" and job.parameters == {}
         job = process_backtest_job(session, job.id)
         assert job.status == "succeeded", job.error_message
-        assert len(job.summary["metrics"]) == 6 * len(DEFAULT_K_VALUES) + 4
+        assert len(job.summary["metrics"]) == 6 * len(DEFAULT_K_VALUES) + 4 + 4 * 3
         results = {
             (r.target_issue, r.mask, r.k): r for r in session.scalars(select(BacktestResult))
         }
-        assert len(results) == 460
+        assert len(results) == 580
         for index, grid in enumerate(
             walk_forward_distributions("ensemble", draws, range(100, 110), {}), 100
         ):
@@ -93,7 +93,13 @@ def test_ensemble_matches_each_historical_prefix_and_exports(game):
         assert book["回测结果"].max_row == 27
         assert book["回测结果"]["A15"].value == 1024
         assert book["回测结果"]["C15"].value == pytest.approx(0.1024)
-        assert book["命中率排名"].max_row == 49
+        assert book["命中率排名"].max_row == 61
+        book.close()
+        xlsx = export_backtest(job.id, session, MarketMask.T234, MarketMask.T234, 512)
+        book = load_workbook(BytesIO(xlsx.body), read_only=True)
+        assert book["回测结果"]["A14"].value == 512
+        assert book["回测结果"]["C14"].value == pytest.approx(0.512)
+        assert book["回测结果"].max_row == 26
         book.close()
 
 

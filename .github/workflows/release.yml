@@ -77,6 +77,9 @@ jobs:
               if ($group.mask -eq 'EXACT4') {
                 $tiers += @(128, 256, 512, 1024)
                 if ($group.ranking[-1].candidate -ne '1023') { throw 'Uniform four-digit ranking is incomplete' }
+              } elseif ($group.mask -in @('T123','T124','T134','T234')) {
+                $tiers += @(128, 256, 512)
+                if ($group.ranking[-1].candidate.Replace('X','') -ne '511') { throw 'Uniform triple ranking is incomplete' }
               }
               if ($group.ranking.Count -ne $tiers[-1] -or ($group.levels.k -join ',') -ne ($tiers -join ',')) {
                 throw "Incomplete Top-K grouping for $($group.mask)"

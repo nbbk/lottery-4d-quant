@@ -201,7 +201,7 @@ onBeforeUnmount(() => timer && window.clearInterval(timer))
     </section>
 
     <section class="surface-panel">
-      <div class="section-heading"><div><h2>任务记录</h2><p>所有定位支持 1、3、6、9、18、36、72 组。四字定位另有 128、256、512、1024 组。</p></div></div>
+      <div class="section-heading"><div><h2>任务记录</h2><p>所有定位支持 1、3、6、9、18、36、72 组。三字定位另有 128、256、512 组，四字定位另有 128、256、512、1024 组。</p></div></div>
       <el-table :data="jobs" stripe @row-click="openDetail">
         <el-table-column label="彩种" width="90"><template #default="s">{{ gameName(s.row.game) }}</template></el-table-column>
         <el-table-column label="模型" min-width="170"><template #default="s">{{ modelName(s.row.model_name) }}</template></el-table-column>
@@ -229,7 +229,7 @@ onBeforeUnmount(() => timer && window.clearInterval(timer))
       <el-alert v-if="detail.status === 'failed'" :title="detail.error_message ?? '任务失败'" type="error" show-icon :closable="false" />
       <div v-if="detail.status === 'failed'" style="margin: 12px 0"><el-button type="primary" :loading="rerunning" @click="rerun(detail)">重跑该任务</el-button></div>
       <template v-if="detail.summary">
-        <el-alert v-if="!detail.k_values.includes(1024)" type="info" :closable="false" title="此任务未计算全部四字档位。新建回测后可查看四字 Top 128 至 Top 1024 的结果。" />
+        <el-alert v-if="!detail.summary.metrics.some(m => m.mask === 'T123' && m.k === 512)" type="info" :closable="false" title="本任务按原档位展示。新建回测可查看三字定位至 Top 512、四字定位至 Top 1024 的结果。" />
         <div class="mask-switch"><el-radio-group v-model="selectedMask" size="small"><el-radio-button v-for="mask in ['HT','T123','T124','T134','T234','EXACT4']" :key="mask" :value="mask">{{ mask }}</el-radio-button></el-radio-group><span>{{ maskName(selectedMask) }}</span></div>
         <LiftChart :rows="chartRows" />
         <el-table :data="chartRows" stripe>
