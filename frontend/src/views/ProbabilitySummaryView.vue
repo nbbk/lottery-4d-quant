@@ -5,7 +5,7 @@ import { useRouter } from 'vue-router'
 import { rememberCodes, sendRanking } from '@/utils/recentCodes'
 import { api, type MetricRow } from '@/services/api'
 import { gameName, maskName, modelName, percent } from '@/utils/format'
-import { modelHelp, researchHelp } from '@/utils/help'
+import { ensembleHelp, modelHelp, researchHelp } from '@/utils/help'
 import HelpPopover from '@/components/HelpPopover.vue'
 import { compactCodes } from '@/utils/compactCodes'
 
@@ -47,7 +47,6 @@ const groupMask = ref('HT')
 const groupK = ref(9)
 const listSource = ref('ensemble')
 const components = Object.keys(modelHelp)
-const ensembleHelp = '四种模型以默认参数分别计算，每个模型占 25%。综合概率是四个估计的算术平均。'
 const selectedGroup = computed(() => summary.value?.groups.find((group) => group.mask === groupMask.value))
 const router = useRouter()
 const ranking = computed(() => selectedGroup.value?.component_lists?.[listSource.value]
@@ -210,9 +209,12 @@ async function download(type: 'data' | 'groups') {
         <h2>研究结论 · {{ gameName(submitted?.game ?? '') }} · {{ modelName(submitted?.model ?? '') }}</h2>
         <p>数据截至 {{ summary.last_draw_date }}（第 {{ summary.last_issue }} 期），库中共有 {{ summary.draw_count }} 期。</p>
         <el-alert :title="summary.conclusion" type="info" show-icon :closable="false" />
+        <p v-if="submitted?.model === 'ensemble'">
+          <RouterLink :to="{ path: '/backtests', query: { game: submitted.game, model: 'ensemble' } }">用本彩种和综合四种模型做滚动回测</RouterLink>
+        </p>
         <p>若开奖独立且均匀，每个位置的每个数字为 {{ percent(summary.fair_position_probability, 0) }}，每个完整四位组合为 {{ percent(summary.fair_exact_probability, 2) }}。</p>
         <template v-if="summary.audit">
-          <p>同模型样本外回测 {{ summary.audit.targets }} 期
+          <p>最近一次成功的同模型样本外回测 {{ summary.audit.targets }} 期
             <template v-if="summary.audit.start && summary.audit.end"> · {{ summary.audit.start }} 至 {{ summary.audit.end }}</template>
             · Top {{ summary.audit.k }} <HelpPopover title="怎样看 Top-K" :text="researchHelp.topK" />
           </p>

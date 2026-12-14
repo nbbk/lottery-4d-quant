@@ -1,4 +1,5 @@
 from enum import StrEnum
+from typing import Literal
 
 
 class Game(StrEnum):
@@ -23,6 +24,11 @@ class ModelName(StrEnum):
     BAYESIAN_POSITION = "bayesian_position"
     DECAY_POSITION = "decay_position"
     PAIRWISE_BAYESIAN = "pairwise_bayesian"
+
+
+# Keep the ensemble outside ModelName: iteration defines its four components.
+ProbabilityModel = ModelName | Literal["ensemble"]
+ENSEMBLE_MIN_TRAIN = 100
 
 
 class MarketMask(StrEnum):

@@ -127,7 +127,7 @@ def create_backtest(payload: BacktestCreate, session: DbSession):
         return create_backtest_job(
             session,
             game=payload.game,
-            model_name=payload.model_name.value,
+            model_name=str(payload.model_name),
             parameters=payload.parameters,
             min_train_size=payload.min_train_size,
             max_targets=payload.max_targets,

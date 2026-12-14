@@ -1,5 +1,4 @@
 from functools import lru_cache
-from typing import Literal
 
 import numpy as np
 
@@ -7,7 +6,9 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.enums import DEFAULT_K_VALUES, Game, MarketMask, ModelName, RunStatus
+from app.core.enums import (
+    DEFAULT_K_VALUES, ENSEMBLE_MIN_TRAIN, Game, MarketMask, ModelName, ProbabilityModel, RunStatus,
+)
 from app.models import BacktestJob
 from app.quant.markets import (
     LABELS,
@@ -17,11 +18,11 @@ from app.quant.markets import (
     market_views,
     top_ranked,
 )
-from app.quant.models import build_distribution, walk_forward_distributions
+from app.quant.models import (
+    build_distribution, ensemble_mean, walk_forward_components, walk_forward_distributions,
+)
 from app.quant.types import DrawVector
 from app.services.draws import load_draw_vectors
-
-ProbabilityModel = ModelName | Literal["ensemble"]
 
 
 @lru_cache(maxsize=2)
@@ -47,13 +48,13 @@ def add_component_lists(groups, components):
 
 @lru_cache(maxsize=2)
 def ensemble_history(draws: tuple[DrawVector, ...]):
-    targets = range(max(100, len(draws) - 1000), len(draws))
-    streams = [walk_forward_distributions(m, draws, targets, {}) for m in ModelName]
+    targets = range(max(ENSEMBLE_MIN_TRAIN, len(draws) - 1000), len(draws))
+    components = walk_forward_components(draws, targets)
     names = [m.value for m in ModelName] + ["ensemble"]
     masks = list(MarketMask)
     ranks = np.empty((len(targets), len(names), len(masks)), dtype=int)
-    for t, (index, *grids) in enumerate(zip(targets, *streams, strict=True)):
-        for m, grid in enumerate([*grids, np.mean(grids, axis=0)]):
+    for t, (index, grids) in enumerate(zip(targets, components, strict=True)):
+        for m, grid in enumerate([*grids, ensemble_mean(grids)]):
             for j, view in enumerate(market_views(grid, draws[index].digits)):
                 ranks[t, m, j] = actual_rank(view.values, view.actual_index)
     return {
@@ -127,20 +128,20 @@ def estimate_distribution(session: Session, game: Game, model: ProbabilityModel)
     draws = load_draw_vectors(session, game)
     if not draws:
         raise HTTPException(409, "请先同步或导入已开奖数据。")
-    if model == "ensemble":
-        if len(draws) < 100:
-            raise HTTPException(409, "综合模型需要至少 100 期历史开奖。")
-        components = ensemble_components(tuple(draws))
-        return draws, None, {}, np.mean(list(components.values()), axis=0)
     audit = session.scalar(
         select(BacktestJob)
         .where(
-            BacktestJob.game == game.value, BacktestJob.model_name == model.value,
+            BacktestJob.game == game.value, BacktestJob.model_name == str(model),
             BacktestJob.status == RunStatus.SUCCEEDED.value,
         )
         .order_by(BacktestJob.finished_at.desc(), BacktestJob.id.desc())
         .limit(1)
     )
+    if model == "ensemble":
+        if len(draws) < ENSEMBLE_MIN_TRAIN:
+            raise HTTPException(409, "综合模型需要至少 100 期历史开奖。")
+        components = ensemble_components(tuple(draws))
+        return draws, audit, {}, ensemble_mean(list(components.values()))
     params = audit.parameters if audit else {}
     min_train = audit.min_train_size if audit else 100
     if model != ModelName.UNIFORM and len(draws) < min_train:

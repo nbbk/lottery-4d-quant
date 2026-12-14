@@ -292,7 +292,10 @@ class BacktestJob(Base):
     __tablename__ = "backtest_jobs"
     __table_args__ = (
         CheckConstraint(_GAME_CHECK, name="ck_backtest_jobs_game"),
-        CheckConstraint(_MODEL_CHECK, name="ck_backtest_jobs_model_name"),
+        CheckConstraint(
+            f"({_MODEL_CHECK}) OR model_name = 'ensemble'",
+            name="ck_backtest_jobs_model_name",
+        ),
         CheckConstraint(_STATUS_CHECK, name="ck_backtest_jobs_status"),
         CheckConstraint("min_train_size >= 30", name="ck_backtest_jobs_min_train_size"),
         CheckConstraint("progress_current >= 0", name="ck_backtest_jobs_progress_current"),

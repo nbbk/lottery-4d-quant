@@ -4,9 +4,8 @@ from io import StringIO
 from fastapi import APIRouter, Response
 
 from app.api.deps import DbSession
-from app.core.enums import Game, ModelName
+from app.core.enums import Game, ModelName, ProbabilityModel
 from app.services.probability_summary import (
-    ProbabilityModel,
     add_component_lists,
     ensemble_components,
     estimate_distribution,

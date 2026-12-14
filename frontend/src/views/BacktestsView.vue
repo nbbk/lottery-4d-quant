@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import HelpPopover from '@/components/HelpPopover.vue'
-import { modelHelp, researchHelp } from '@/utils/help'
+import { ensembleHelp, modelHelp, researchHelp } from '@/utils/help'
+import { useRoute } from 'vue-router'
 import { VideoPlay } from '@element-plus/icons-vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -33,6 +34,18 @@ function download(file: Blob, filename: string) {
 }
 
 const form = reactive({ game: 'p5', model_name: 'bayesian_position', min_train_size: 500, max_targets: 100 as number | undefined, alpha: 1, window: 0, half_life: 120, pair_alpha: 2, pair_weight: 0.2 })
+const route = useRoute()
+const backtestHelp: Record<string, string> = { ensemble: ensembleHelp, ...modelHelp }
+const isEnsemble = computed(() => form.model_name === 'ensemble')
+const fixedParameters = computed(() => isEnsemble.value || form.model_name === 'uniform')
+watch(isEnsemble, (enabled) => {
+  if (enabled && (!form.min_train_size || form.min_train_size < 100)) form.min_train_size = 100
+})
+if (route.query.model === 'ensemble') {
+  form.model_name = 'ensemble'
+  form.game = route.query.game === 'qxc' ? 'qxc' : 'p5'
+  form.min_train_size = 100
+}
 const jobs = ref<BacktestJob[]>([])
 const jobsLimit = 50
 const jobsHasMore = ref(false)
@@ -75,7 +88,7 @@ let resultRequest: AbortController | undefined
 let timer: number | undefined
 const chartRows = computed<MetricRow[]>(() => detail.value?.summary?.metrics.filter((r) => r.mask === selectedMask.value) ?? [])
 const parameters = computed(() => {
-  if (form.model_name === 'uniform') return {}
+  if (fixedParameters.value) return {}
   if (form.model_name === 'bayesian_position') return { alpha: form.alpha, window: form.window }
   if (form.model_name === 'decay_position') return { alpha: form.alpha, window: form.window, half_life: form.half_life }
   return { alpha: form.alpha, window: form.window, half_life: form.half_life, pair_alpha: form.pair_alpha, pair_weight: form.pair_weight }
@@ -164,21 +177,22 @@ onBeforeUnmount(() => timer && window.clearInterval(timer))
       <el-form label-position="top" class="backtest-form">
         <el-form-item label="彩种"><el-select v-model="form.game"><el-option label="排列5" value="p5" /><el-option label="7星彩" value="qxc" /></el-select></el-form-item>
         <el-form-item>
-          <template #label>模型 <HelpPopover :title="modelName(form.model_name)" :text="modelHelp[form.model_name] ?? ''" /></template>
+          <template #label>模型 <HelpPopover :title="modelName(form.model_name)" :text="backtestHelp[form.model_name] ?? ''" /></template>
           <el-select v-model="form.model_name">
-            <el-option v-for="(text, name) in modelHelp" :key="name" :label="modelName(name)" :value="name">
+            <el-option v-for="(text, name) in backtestHelp" :key="name" :label="modelName(name)" :value="name">
               <span>{{ modelName(name) }}</span><HelpPopover :title="modelName(name)" :text="text" />
             </el-option>
           </el-select>
         </el-form-item>
-        <el-form-item><template #label>最小训练期数 <HelpPopover title="最小训练期数" :text="researchHelp.training" /></template><el-input-number v-model="form.min_train_size" :min="30" :step="50" controls-position="right" /></el-form-item>
+        <el-form-item><template #label>最小训练期数 <HelpPopover title="最小训练期数" :text="researchHelp.training" /></template><el-input-number v-model="form.min_train_size" :min="isEnsemble ? 100 : 30" :step="50" controls-position="right" /></el-form-item>
         <el-form-item label="最多评估期数"><el-input-number v-model="form.max_targets" :min="10" :step="100" controls-position="right" /><small>先用 100 期试跑，留空使用系统上限</small></el-form-item>
-        <el-form-item v-if="form.model_name !== 'uniform'" label="平滑 α"><el-input-number v-model="form.alpha" :min="0.01" :step="0.25" controls-position="right" /></el-form-item>
-        <el-form-item v-if="form.model_name !== 'uniform'"><template #label>训练窗口 <HelpPopover title="训练窗口" :text="researchHelp.window" /></template><el-input-number v-model="form.window" :min="0" :step="30" controls-position="right" /><small>0表示全部历史</small></el-form-item>
+        <el-form-item v-if="!fixedParameters" label="平滑 α"><el-input-number v-model="form.alpha" :min="0.01" :step="0.25" controls-position="right" /></el-form-item>
+        <el-form-item v-if="!fixedParameters"><template #label>训练窗口 <HelpPopover title="训练窗口" :text="researchHelp.window" /></template><el-input-number v-model="form.window" :min="0" :step="30" controls-position="right" /><small>0表示全部历史</small></el-form-item>
         <el-form-item v-if="['decay_position','pairwise_bayesian'].includes(form.model_name)"><template #label>半衰期 <HelpPopover title="半衰期" :text="researchHelp.halfLife" /></template><el-input-number v-model="form.half_life" :min="1" :step="30" controls-position="right" /></el-form-item>
         <el-form-item v-if="form.model_name === 'pairwise_bayesian'"><template #label>联合权重 <HelpPopover title="联合权重" :text="researchHelp.pairWeight" /></template><el-input-number v-model="form.pair_weight" :min="0" :max="1" :step="0.05" controls-position="right" /></el-form-item>
         <el-form-item class="form-action"><el-button type="primary" :loading="creating" :icon="VideoPlay" @click="create">开始回测</el-button></el-form-item>
       </el-form>
+      <el-alert v-if="isEnsemble" title="与「下一期概率」使用相同算法" :description="ensembleHelp" type="info" :closable="false" show-icon />
     </section>
 
     <section class="surface-panel">

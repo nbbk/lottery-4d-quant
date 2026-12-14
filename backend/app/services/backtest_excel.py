@@ -11,6 +11,7 @@ from app.core.enums import MarketMask
 from app.models import BacktestJob, BacktestResult
 
 MODELS = {
+    "ensemble": "综合四种模型",
     "uniform": "均匀随机基准",
     "bayesian_position": "位置贝叶斯",
     "decay_position": "指数衰减位置",

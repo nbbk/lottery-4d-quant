@@ -5,7 +5,7 @@ from typing import Any
 
 import numpy as np
 
-from app.core.enums import ModelName
+from app.core.enums import ENSEMBLE_MIN_TRAIN, ModelName
 from app.quant.types import DrawVector
 
 _EPS = 1e-15
@@ -165,6 +165,22 @@ def build_distribution(
     return grid / total
 
 
+def ensemble_mean(grids: Sequence[np.ndarray]) -> np.ndarray:
+    """Average the four normalized 4D grids before any projection or ranking."""
+    if len(grids) != 4:
+        raise ValueError("综合四种模型需要四份概率分布。")
+    return np.mean(grids, axis=0)
+
+
+def walk_forward_components(
+    draws: Sequence[DrawVector], target_indices: Sequence[int],
+) -> Iterator[tuple[np.ndarray, ...]]:
+    if any(index < ENSEMBLE_MIN_TRAIN for index in target_indices):
+        raise ValueError("综合四种模型至少需要 100 期训练数据。")
+    streams = [walk_forward_distributions(m, draws, target_indices, {}) for m in ModelName]
+    yield from zip(*streams, strict=True)
+
+
 def walk_forward_distributions(
     model_name: str,
     draws: Sequence[DrawVector],
@@ -172,6 +188,12 @@ def walk_forward_distributions(
     parameters: dict[str, Any],
 ) -> Iterator[np.ndarray]:
     """Yield distributions for increasing indices before reading each target."""
+    if model_name == "ensemble":
+        if parameters:
+            raise ValueError("综合四种模型固定使用默认参数。")
+        for grids in walk_forward_components(draws, target_indices):
+            yield ensemble_mean(grids)
+        return
     if model_name == ModelName.UNIFORM:
         grid = build_distribution(model_name, (), parameters)
         for _ in target_indices:

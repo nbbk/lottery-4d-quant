@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.core.enums import DEFAULT_K_VALUES, CollectorMode, Game, ModelName
+from app.core.enums import DEFAULT_K_VALUES, CollectorMode, Game, ModelName, ProbabilityModel
 
 
 class ORMModel(BaseModel):
@@ -82,7 +82,7 @@ class SourceStatusOut(BaseModel):
 
 class BacktestCreate(BaseModel):
     game: Game
-    model_name: ModelName = ModelName.BAYESIAN_POSITION
+    model_name: ProbabilityModel = ModelName.BAYESIAN_POSITION
     parameters: dict[str, Any] = Field(default_factory=dict)
     min_train_size: int = Field(default=500, ge=30, le=10000)
     k_values: list[int] = Field(default_factory=lambda: list(DEFAULT_K_VALUES))

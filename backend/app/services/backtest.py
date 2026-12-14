@@ -12,7 +12,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.enums import DEFAULT_K_VALUES, Game, ModelName, RunStatus
+from app.core.enums import DEFAULT_K_VALUES, ENSEMBLE_MIN_TRAIN, Game, ModelName, RunStatus
 from app.models import BacktestJob, BacktestResult, Draw
 from app.quant.markets import actual_candidate, actual_rank, market_views, top_ranked
 from app.quant.metrics import MetricAccumulator
@@ -46,7 +46,7 @@ def create_backtest_job(
     max_targets: int | None,
     k_values: Sequence[int] = DEFAULT_K_VALUES,
 ) -> BacktestJob:
-    name = ModelName(model_name)
+    name = "ensemble" if model_name == "ensemble" else ModelName(model_name)
     normalized_k = _normalize_k_values(k_values)
     if min_train_size < 30:
         raise ValueError("min_train_size must be at least 30")
@@ -54,13 +54,18 @@ def create_backtest_job(
         raise ValueError(
             f"max_targets must be between 10 and {settings.backtest_hard_max_targets}"
         )
-    if name != ModelName.UNIFORM:
+    if name == "ensemble":
+        if min_train_size < ENSEMBLE_MIN_TRAIN:
+            raise ValueError("综合四种模型至少需要 100 期训练数据。")
+        if parameters:
+            raise ValueError("综合四种模型固定使用四个单模型的默认参数，参数请留空。")
+    elif name != ModelName.UNIFORM:
         dummy = [DrawVector("dummy", date(2020, 1, 1), (0, 0, 0, 0))]
         build_distribution(name, dummy, parameters)
 
     job = BacktestJob(
         game=game.value,
-        model_name=name.value,
+        model_name=str(name),
         parameters=parameters or {},
         min_train_size=min_train_size,
         k_values=normalized_k,
